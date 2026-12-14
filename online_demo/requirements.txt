@@ -1,0 +1,9 @@
+# Python packages for the ONLINE EchoBin simulation on a small free host (Render).
+# No TensorFlow: YAMNet runs from yamnet_embed_1s.tflite (same weights, ~340 MB RAM in total).
+numpy<2.3
+scipy
+librosa==0.11.0
+joblib
+pandas>=2.0                # dashboard/echobin_db.py, used to write the demo database
+scikit-learn==1.6.1        # model_v2.joblib was saved with 1.6.1
+ai-edge-litert             # TensorFlow Lite runtime

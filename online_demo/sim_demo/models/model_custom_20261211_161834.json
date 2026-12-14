@@ -1,0 +1,87 @@
+{
+  "created": "2026-12-11 16:18:34",
+  "recipe": "mix",
+  "recipe_text": "base recordings + your drops",
+  "base_clips": 152,
+  "your_drops": {
+    "glass": 17,
+    "metal": 18,
+    "paper": 16,
+    "plastic": 17
+  },
+  "before": {
+    "accuracy": 0.9705882352941176,
+    "per_class": {
+      "glass": 1.0,
+      "metal": 0.8888888888888888,
+      "paper": 1.0,
+      "plastic": 1.0
+    },
+    "confusion": {
+      "glass": {
+        "glass": 17,
+        "metal": 0,
+        "paper": 0,
+        "plastic": 0
+      },
+      "metal": {
+        "glass": 1,
+        "metal": 16,
+        "paper": 0,
+        "plastic": 1
+      },
+      "paper": {
+        "glass": 0,
+        "metal": 0,
+        "paper": 16,
+        "plastic": 0
+      },
+      "plastic": {
+        "glass": 0,
+        "metal": 0,
+        "paper": 0,
+        "plastic": 17
+      }
+    },
+    "model": "model_custom_20261211_161725.joblib"
+  },
+  "after": {
+    "accuracy": 0.7352941176470589,
+    "per_class": {
+      "glass": 0.5882352941176471,
+      "metal": 0.8333333333333334,
+      "paper": 0.875,
+      "plastic": 0.6470588235294118
+    },
+    "confusion": {
+      "glass": {
+        "glass": 10,
+        "metal": 3,
+        "paper": 2,
+        "plastic": 2
+      },
+      "metal": {
+        "glass": 2,
+        "metal": 15,
+        "paper": 0,
+        "plastic": 1
+      },
+      "paper": {
+        "glass": 0,
+        "metal": 2,
+        "paper": 14,
+        "plastic": 0
+      },
+      "plastic": {
+        "glass": 2,
+        "metal": 3,
+        "paper": 1,
+        "plastic": 11
+      }
+    }
+  },
+  "after_mix": 0.7352941176470589,
+  "after_live_only": 0.6617647058823529,
+  "folds": 5,
+  "note": "SIMULATION demo model. Accuracy = cross-validated on your labelled drops."
+}
