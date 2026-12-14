@@ -4,6 +4,9 @@ from pathlib import Path
 import pandas as pd
 
 COLUMNS = ["time", "kind", "bin", "percent", "delivered", "by"]
+# Optional 7th column written by the dashboard's simulator link: where the row came from.
+# Rows without it come from the Telegram bot itself.
+SOURCE_COLUMN = "source"
 
 
 def load(path):
@@ -16,14 +19,18 @@ def load(path):
         df = pd.read_csv(path, dtype=str, keep_default_na=False)
     except (pd.errors.EmptyDataError, pd.errors.ParserError):
         return pd.DataFrame(columns=COLUMNS)
-    for col in COLUMNS:
+    for col in COLUMNS + [SOURCE_COLUMN]:
         if col not in df.columns:
             df[col] = ""
-    df = df[COLUMNS].copy()
+    df = df[COLUMNS + [SOURCE_COLUMN]].copy()
     df["time"] = pd.to_datetime(df["time"], errors="coerce")
     df = df.dropna(subset=["time"])
     df["percent"] = pd.to_numeric(df["percent"], errors="coerce")
-    df["delivered"] = df["delivered"].astype(str).eq("1")
+    raw = df["delivered"].astype(str).str.strip()
+    # "1" sent, "0" Telegram refused it, empty = no Telegram message was attempted
+    df["telegram"] = raw.map({"1": "Sent", "0": "Failed"}).fillna("Not sent")
+    df["failed"] = raw.eq("0")
+    df["delivered"] = raw.eq("1")
     return df.sort_values("time", kind="stable").reset_index(drop=True)
 
 
@@ -34,7 +41,8 @@ def summary(df):
         "reminders": int(kinds.get("REMINDER", 0)),
         "responses": int(kinds.get("ACK", 0)),
         "emptied": int(kinds.get("EMPTIED", 0)),
-        "failed": int((~df["delivered"]).sum()) if len(df) else 0,
+        "failed": int(df["failed"].sum()) if len(df) else 0,
+        "not_sent": int(df["telegram"].eq("Not sent").sum()) if len(df) else 0,
     }
 
 

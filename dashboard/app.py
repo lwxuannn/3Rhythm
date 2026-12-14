@@ -7,9 +7,8 @@ Run from the repo root (the folder that holds detections.csv and bin_levels.csv)
 
 Optional: ECHOBIN_ADMIN_PASSWORD=<password> to use another password.
 Optional: ECHOBIN_DATA_DIR=<folder> to read the CSVs and keep echobin.db elsewhere.
-To show the sorting SIMULATION instead, run dashboard/cloud_app.py (see README).
+To show live data from the EchoBin simulator, run dashboard/cloud_app.py (see README).
 """
-import hmac
 import html
 import os
 import time
@@ -20,6 +19,7 @@ import pandas as pd
 import streamlit as st
 
 import echobin_db as db
+import auth
 import theme
 from charts import bins_chart, echo_chart
 
@@ -42,43 +42,11 @@ PERIODS = {
 }
 
 DASHBOARD_TITLE = "EchoBin Admin Dashboard"
-DEFAULT_PASSWORD = "demo"   # used when ECHOBIN_ADMIN_PASSWORD is not set
 st.set_page_config(page_title=DASHBOARD_TITLE, page_icon="♻️", layout="wide")
 theme.apply()
+theme.top_bar()
 C = theme.colors()
 dark_mode = theme.is_dark()
-
-
-# -------------------------------------------------------------------- login
-def require_login():
-    # The demo password is "demo" unless ECHOBIN_ADMIN_PASSWORD (or the website's
-    # secret of the same name) sets another one.
-    password = os.environ.get("ECHOBIN_ADMIN_PASSWORD", "").strip().strip('"').strip("'")
-    using_default = not password
-    if using_default:
-        password = DEFAULT_PASSWORD
-    if st.session_state.get("signed_in"):
-        return
-    theme.hero(DASHBOARD_TITLE, "Smart waste sorting · admin view", theme.source_pills())
-    with st.sidebar:
-        theme.theme_toggle()
-    _, middle, _ = st.columns([1, 1.3, 1])
-    with middle:
-        with st.form("login"):
-            st.markdown("### 🔐 Admin sign-in")
-            entered = st.text_input("Admin password", type="password",
-                                    placeholder="Enter the admin password")
-            go = st.form_submit_button("Sign in", use_container_width=True)
-        note = (f'Demo password: <b>{DEFAULT_PASSWORD}</b>' if using_default
-                else "For the EchoBin team only.")
-        st.markdown(f'<div class="eb-login-note">{note}</div>', unsafe_allow_html=True)
-        if go:
-            if hmac.compare_digest(entered.strip().encode(), password.encode()):
-                st.session_state["signed_in"] = True
-                st.rerun()
-            time.sleep(1)                       # slow down password guessing
-            st.error("Wrong password.")
-    st.stop()
 
 
 # ------------------------------------------------------------------ helpers
@@ -147,7 +115,7 @@ def recent_feed(conn, limit=6):
     rows = conn.execute("SELECT ts, predicted, confidence, sent_to_bin FROM detections "
                         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     if not rows:
-        st.caption("No drops yet. Drop an item in the simulation and it appears here.")
+        st.caption("No drops yet. Drop an item in the EchoBin simulator and it appears here.")
         return
     bc = theme.bin_colors()
     items = []
@@ -164,35 +132,15 @@ def recent_feed(conn, limit=6):
 
 
 # --------------------------------------------------------------------- page
-require_login()
+SUBTITLE = "Smart waste sorting · sound-based AI · admin view"
+auth.require_login(DASHBOARD_TITLE, SUBTITLE)
 
 conn = db.connect(DB_PATH)
 new_det, new_lvl = db.sync(conn, DETECTIONS_CSV, LEVELS_CSV)
 source = theme.data_source()
 
-with st.sidebar:
-    st.markdown("## ♻️ EchoBin")
-    theme.theme_toggle()
-    st.divider()
-    period_name = st.selectbox("Period", list(PERIODS), index=1, key="dashboard_period")
-    hours, bucket = PERIODS[period_name]
-    start = db.since(hours)
-    simulated = bool(source) and source["kind"] == "simulation"
-    live = st.toggle("Live mode (auto-refresh)", value=simulated, key="live_mode")
-    every = st.slider("Refresh every (seconds)", 3, 60, 5 if simulated else 10)
-    st.divider()
-    if source:
-        st.caption(source["sidebar"])
-    else:
-        st.caption(f"Data folder: {DATA_DIR.resolve()}")
-        st.caption(f"Imported this refresh: {new_det} drops, {new_lvl} level readings")
-    if st.button("Sign out", use_container_width=True):
-        st.session_state["signed_in"] = False
-        st.rerun()
-
-pills = theme.source_pills() + [(f"Updated {datetime.now():%H:%M:%S}", "")]
-theme.hero(DASHBOARD_TITLE, "Smart waste sorting · sound-based AI · admin view", pills)
-theme.source_banner()
+theme.hero(DASHBOARD_TITLE, SUBTITLE, theme.status_pills())
+theme.source_note()
 
 levels_now = db.latest_levels(conn)
 for name in db.BIN_ORDER:
@@ -200,188 +148,215 @@ for name in db.BIN_ORDER:
     if info and info["percent"] >= FULL_PERCENT and seconds_ago(info["ts"]) <= STALE_SECONDS:
         st.error(f"**{name.title()} bin is {info['percent']}% full.** Please empty it.", icon="🚨")
 
-total_ever = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
-if total_ever == 0 and not levels_now:
-    if source:
-        st.info("No simulated drops yet. Open the simulation, drop an item and move the "
-                "bin-level sliders. This page updates by itself in Live mode.")
-    else:
-        st.info("No data yet. Start echobin_host.py in live mode (it writes detections.csv and "
-                "bin_levels.csv), or try the fake data: "
-                "`python dashboard/make_demo_data.py --out demo_data`, then run the dashboard "
-                "with `ECHOBIN_DATA_DIR=demo_data`.")
+main, side = st.columns([3.4, 1], gap="medium")
 
-tab_overview, tab_bins, tab_review = st.tabs(["📊 Overview", "🗑️ Bin fullness",
-                                              "✅ Review & report"])
-
-# ---------------------------------------------------------------- overview
-with tab_overview:
-    s = db.summary(conn, start)
-    with st.container(key="kpis"):
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Total drops", s["total"], help=f"Items dropped in: {period_name.lower()}.")
-        c2.metric("Success rate", pct(s["success_rate"]),
-                  help="Share of drops sorted into a material bin (glass, metal, paper or "
-                       "plastic) instead of reject. This is NOT accuracy: the system cannot "
-                       "know if the sorted item was really that material. See Verified accuracy.")
-        c3.metric("Reject rate", pct(s["reject_rate"]),
-                  help="Share of drops the model was not sure about (confidence below the "
-                       "host's CONF_MIN, default 40%). They go to the reject bin for manual "
-                       "checking.")
-        c4.metric("Verified accuracy", pct(s["verified_rate"]),
-                  help=f"Among the {s['reviewed']} drops you reviewed in this period, the share "
-                       "that ended up in the correct bin. Review drops in the third tab.")
-    if s["reviewed"] == 0 and s["total"] > 0:
-        st.caption("Verified accuracy needs your input: open 'Review & report' and tell the "
-                   "dashboard what a few items really were.")
-    elif s["reviewed"]:
-        st.caption(f"Based on {s['reviewed']} reviewed drops. The model's top guess was right "
-                   f"{pct(s['guess_rate'])} of the time (before the reject rule).")
-
-    st.write("")
-    left, right = st.columns([1.6, 1])
-    with left, st.container(key="card_drops"):
-        st.subheader("Drops over time")
-        tl = db.timeline(conn, start, bucket)
-        if tl.empty:
-            st.caption("No drops in this period.")
-        else:
-            bc = theme.bin_colors()
-            echo_chart(tl, key="drops-over-time", stacked=True,
-                       colors=[theme.series_colors()[0], bc["reject"]])
-    with right, st.container(key="card_feed"):
-        st.subheader("Latest drops")
-        recent_feed(conn)
-
-    left, right = st.columns(2)
-    with left, st.container(key="card_bins"):
-        st.subheader("Where the items went")
-        counts = db.counts_by_bin(conn, start)
-        if counts.sum() == 0:
-            st.caption("No drops in this period.")
-        else:
-            bins_chart(counts, key="items-by-bin")
-    with right, st.container(key="card_success"):
-        st.subheader("Success rate over time")
-        if tl.empty:
-            st.caption("No drops in this period.")
-        else:
-            rate = (tl["Sorted"] / (tl["Sorted"] + tl["Rejected"]) * 100).rename("Success rate (%)")
-            echo_chart(rate, key="success-rate", kind="line", percent=True, area=True,
-                       colors=[theme.STATUS["good"]])
-
-    with st.container(key="card_confidence"):
-        st.subheader("Model confidence")
-        hist = db.confidence_histogram(conn, start)
-        if hist.sum() == 0:
-            st.caption("No drops in this period.")
-        else:
-            echo_chart(hist.rename("Drops"), key="model-confidence", height=240,
-                       colors=[C["accent"]])
-            st.caption("Drops under the CONF_MIN threshold (default 40%) become rejects. "
-                       "Lots of rejects just above that line suggest the threshold is too strict; "
-                       "lots of wrong sorts at high confidence suggest the model needs more data.")
-
-# -------------------------------------------------------------------- bins
-with tab_bins:
-    st.subheader("Current fullness")
-    bin_cards(levels_now)
-    st.caption("Left to right as built. The dashed line is the 80% alert level. A bin only "
-               "shows a value once its distance sensor has been calibrated (CAL EMPTY and "
-               "CAL FULL), or once its slider moves in the simulation.")
-
-    st.write("")
-    left, right = st.columns([1.6, 1])
-    with left, st.container(key="card_history"):
-        st.subheader("Fullness history")
-        hist_levels = db.level_history(conn, start, bucket)
-        if hist_levels.empty:
-            st.caption("No level readings in this period.")
-        else:
-            bc = theme.bin_colors()
-            echo_chart(hist_levels, key="fullness-history", kind="line", percent=True,
-                       colors=[bc.get(col, C["accent"]) for col in hist_levels.columns])
-            st.caption("A drop back to near 0% means somebody emptied that bin.")
-    with right, st.container(key="card_alerts"):
-        st.subheader("Full-bin alerts")
-        alerts = db.full_alerts(conn, 20)
-        if alerts.empty:
-            st.caption("No bin has reached 80% yet.")
-        else:
-            alerts["bin"] = alerts["bin"].str.title()
-            alerts = alerts.rename(columns={"ts": "Time", "bin": "Bin", "percent": "Fullness (%)"})
-            st.dataframe(alerts, hide_index=True, use_container_width=True)
-
-# ------------------------------------------------------------------ review
-with tab_review:
-    st.subheader("Check recent drops")
-    st.write("The system cannot see what an item really was. Open the reject bin and the "
-             "material bins now and then, and tell the dashboard the true material of a few "
-             "recent drops. That gives the Verified accuracy number and the table below.")
-
-    if "review_ids" not in st.session_state:
-        st.session_state["review_ids"] = db.recent_ids(conn, 50)
-        st.session_state["review_ver"] = 0
-
-    if st.button("Load the newest 50 drops"):
-        st.session_state["review_ids"] = db.recent_ids(conn, 50)
-        st.session_state["review_ver"] += 1
+# ---------------------------------------------------------- dashboard controls
+with side, st.container(key="card_controls"):
+    st.subheader("Dashboard controls")
+    period_name = st.selectbox("Period", list(PERIODS), index=1, key="dashboard_period",
+                               help="Which drops and bin readings the numbers and charts use.")
+    hours, bucket = PERIODS[period_name]
+    start = db.since(hours)
+    live = st.toggle("Live mode (auto-refresh)", value=True, key="live_mode",
+                     help="Reload the data by itself, so new drops appear without clicking.")
+    every = st.slider("Refresh every", 3, 60, 5, key="refresh_every", format="%d s",
+                      disabled=not live)
+    st.markdown(f'<span class="eb-ctrl-value">{"Every " + str(every) + " seconds" if live else "Paused"}'
+                f'</span>', unsafe_allow_html=True)
+    if st.button("↻ Refresh now", use_container_width=True, key="refresh_now"):
         st.rerun()
-
-    shown = db.detections_by_ids(conn, st.session_state["review_ids"])
-    if shown.empty:
-        st.caption("No drops to review yet.")
+    if source:
+        meta = (f"Last simulator update: <b>{source['sim_time'][11:] or '—'}</b> "
+                f"(Malaysia time)")
     else:
-        table = pd.DataFrame({
-            "id": shown["id"],
-            "Time": shown["ts"],
-            "Model guess": shown["predicted"],
-            "Confidence (%)": (shown["confidence"] * 100).round().astype(int),
-            "Sent to bin": shown["sent_to_bin"],
-            "True material": shown["true_label"].astype(object).where(shown["true_label"].notna(), None),
-        })
-        with st.form("review_form"):
-            edited = st.data_editor(
-                table,
-                hide_index=True,
-                use_container_width=True,
-                disabled=["id", "Time", "Model guess", "Confidence (%)", "Sent to bin"],
-                column_config={
-                    "True material": st.column_config.SelectboxColumn(
-                        "True material", options=db.MATERIALS, required=False),
-                    "Confidence (%)": st.column_config.ProgressColumn(
-                        "Confidence (%)", format="%d%%", min_value=0, max_value=100),
-                },
-                key=f"review_editor_{st.session_state['review_ver']}",
-            )
-            save = st.form_submit_button("Save reviews")
-        if save:
-            changes = []
-            for (_, before), (_, after) in zip(table.iterrows(), edited.iterrows()):
-                if clean(before["True material"]) != clean(after["True material"]):
-                    changes.append((int(before["id"]), clean(after["True material"])))
-            if changes:
-                db.save_reviews(conn, changes)
-                st.session_state["review_ver"] += 1
-                st.rerun()
+        meta = (f"Data folder: <b>{html.escape(str(DATA_DIR.resolve()))}</b><br>"
+                f"Imported this refresh: {new_det} drops, {new_lvl} level readings")
+    st.markdown(f'<div class="eb-ctrl-meta">{meta}</div>', unsafe_allow_html=True)
+
+total_ever = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
+
+with main:
+    if total_ever == 0 and not levels_now:
+        if source:
+            st.info("**No drops yet.** Drop an item in the EchoBin simulator and move its "
+                    "bin-level sliders. With Live mode on, they appear here within one refresh.",
+                    icon="🫙")
+        else:
+            st.info("No data yet. Start echobin_host.py in live mode (it writes detections.csv "
+                    "and bin_levels.csv), or run dashboard/cloud_app.py to see live data from "
+                    "the EchoBin simulator.")
+
+    tab_overview, tab_bins, tab_review = st.tabs(["📊 Overview", "🗑️ Bin fullness",
+                                                  "✅ Review & report"])
+
+    # ---------------------------------------------------------------- overview
+    with tab_overview:
+        s = db.summary(conn, start)
+        with st.container(key="kpis"):
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Total drops", s["total"], help=f"Items dropped in: {period_name.lower()}.")
+            c2.metric("Success rate", pct(s["success_rate"]),
+                      help="Share of drops sorted into a material bin (glass, metal, paper or "
+                           "plastic) instead of reject. This is NOT accuracy: the system cannot "
+                           "know if the sorted item was really that material. See Verified accuracy.")
+            c3.metric("Reject rate", pct(s["reject_rate"]),
+                      help="Share of drops the model was not sure about (confidence below the "
+                           "host's CONF_MIN, default 40%). They go to the reject bin for manual "
+                           "checking.")
+            c4.metric("Verified accuracy", pct(s["verified_rate"]),
+                      help=f"Among the {s['reviewed']} drops you reviewed in this period, the share "
+                           "that ended up in the correct bin. Review drops in the third tab.")
+        if s["reviewed"] == 0 and s["total"] > 0:
+            st.caption("Verified accuracy needs your input: open 'Review & report' and tell the "
+                       "dashboard what a few items really were.")
+        elif s["reviewed"]:
+            st.caption(f"Based on {s['reviewed']} reviewed drops. The model's top guess was right "
+                       f"{pct(s['guess_rate'])} of the time (before the reject rule).")
+
+        st.write("")
+        left, right = st.columns([1.6, 1])
+        with left, st.container(key="card_drops"):
+            st.subheader("Drops over time")
+            tl = db.timeline(conn, start, bucket)
+            if tl.empty:
+                st.caption("No drops in this period.")
             else:
-                st.info("Nothing changed.")
+                bc = theme.bin_colors()
+                echo_chart(tl, key="drops-over-time", stacked=True,
+                           colors=[theme.series_colors()[0], bc["reject"]])
+        with right, st.container(key="card_feed"):
+            st.subheader("Latest drops")
+            recent_feed(conn)
 
-    st.subheader("Reviewed drops: true material vs bin")
-    cm = db.confusion(conn, start)
-    if cm.values.sum() == 0:
-        st.caption("No reviewed drops in this period yet.")
-    else:
-        st.dataframe(cm, use_container_width=True)
-        st.caption("Correct sorts are on the diagonal (glass→glass, metal→metal, ...). "
-                   "Anything in the 'reject' column was held back for manual checking.")
+        left, right = st.columns(2)
+        with left, st.container(key="card_bins"):
+            st.subheader("Where the items went")
+            counts = db.counts_by_bin(conn, start)
+            if counts.sum() == 0:
+                st.caption("No drops in this period.")
+            else:
+                bins_chart(counts, key="items-by-bin")
+        with right, st.container(key="card_success"):
+            st.subheader("Success rate over time")
+            if tl.empty:
+                st.caption("No drops in this period.")
+            else:
+                rate = (tl["Sorted"] / (tl["Sorted"] + tl["Rejected"]) * 100).rename("Success rate (%)")
+                echo_chart(rate, key="success-rate", kind="line", percent=True, area=True,
+                           colors=[theme.STATUS["good"]])
 
-    st.subheader("Export")
-    e1, e2 = st.columns(2)
-    e1.download_button("Download drops (CSV)", db.detections(conn).to_csv(index=False).encode(),
-                       file_name="echobin_drops.csv", mime="text/csv")
-    e2.download_button("Download bin levels (CSV)", db.levels(conn).to_csv(index=False).encode(),
-                       file_name="echobin_levels.csv", mime="text/csv")
+        with st.container(key="card_confidence"):
+            st.subheader("Model confidence")
+            hist = db.confidence_histogram(conn, start)
+            if hist.sum() == 0:
+                st.caption("No drops in this period.")
+            else:
+                echo_chart(hist.rename("Drops"), key="model-confidence", height=240,
+                           colors=[C["accent"]])
+                st.caption("Drops under the CONF_MIN threshold (default 40%) become rejects. "
+                           "Lots of rejects just above that line suggest the threshold is too strict; "
+                           "lots of wrong sorts at high confidence suggest the model needs more data.")
+
+    # -------------------------------------------------------------------- bins
+    with tab_bins:
+        st.subheader("Current fullness")
+        bin_cards(levels_now)
+        st.caption("Left to right as built. The dashed line is the 80% alert level. A bin only "
+                   "shows a value once its distance sensor has been calibrated (CAL EMPTY and "
+                   "CAL FULL), or once its slider moves in the EchoBin simulator.")
+
+        st.write("")
+        left, right = st.columns([1.6, 1])
+        with left, st.container(key="card_history"):
+            st.subheader("Fullness history")
+            hist_levels = db.level_history(conn, start, bucket)
+            if hist_levels.empty:
+                st.caption("No level readings in this period.")
+            else:
+                bc = theme.bin_colors()
+                echo_chart(hist_levels, key="fullness-history", kind="line", percent=True,
+                           colors=[bc.get(col, C["accent"]) for col in hist_levels.columns])
+                st.caption("A drop back to near 0% means somebody emptied that bin.")
+        with right, st.container(key="card_alerts"):
+            st.subheader("Full-bin alerts")
+            alerts = db.full_alerts(conn, 20)
+            if alerts.empty:
+                st.caption("No bin has reached 80% yet.")
+            else:
+                alerts["bin"] = alerts["bin"].str.title()
+                alerts = alerts.rename(columns={"ts": "Time", "bin": "Bin", "percent": "Fullness (%)"})
+                st.dataframe(alerts, hide_index=True, use_container_width=True)
+
+    # ------------------------------------------------------------------ review
+    with tab_review:
+        st.subheader("Check recent drops")
+        st.write("The system cannot see what an item really was. Open the reject bin and the "
+                 "material bins now and then, and tell the dashboard the true material of a few "
+                 "recent drops. That gives the Verified accuracy number and the table below.")
+
+        if "review_ids" not in st.session_state:
+            st.session_state["review_ids"] = db.recent_ids(conn, 50)
+            st.session_state["review_ver"] = 0
+
+        if st.button("Load the newest 50 drops"):
+            st.session_state["review_ids"] = db.recent_ids(conn, 50)
+            st.session_state["review_ver"] += 1
+            st.rerun()
+
+        shown = db.detections_by_ids(conn, st.session_state["review_ids"])
+        if shown.empty:
+            st.caption("No drops to review yet.")
+        else:
+            table = pd.DataFrame({
+                "id": shown["id"],
+                "Time": shown["ts"],
+                "Model guess": shown["predicted"],
+                "Confidence (%)": (shown["confidence"] * 100).round().astype(int),
+                "Sent to bin": shown["sent_to_bin"],
+                "True material": shown["true_label"].astype(object).where(shown["true_label"].notna(), None),
+            })
+            with st.form("review_form"):
+                edited = st.data_editor(
+                    table,
+                    hide_index=True,
+                    use_container_width=True,
+                    disabled=["id", "Time", "Model guess", "Confidence (%)", "Sent to bin"],
+                    column_config={
+                        "True material": st.column_config.SelectboxColumn(
+                            "True material", options=db.MATERIALS, required=False),
+                        "Confidence (%)": st.column_config.ProgressColumn(
+                            "Confidence (%)", format="%d%%", min_value=0, max_value=100),
+                    },
+                    key=f"review_editor_{st.session_state['review_ver']}",
+                )
+                save = st.form_submit_button("Save reviews")
+            if save:
+                changes = []
+                for (_, before), (_, after) in zip(table.iterrows(), edited.iterrows()):
+                    if clean(before["True material"]) != clean(after["True material"]):
+                        changes.append((int(before["id"]), clean(after["True material"])))
+                if changes:
+                    db.save_reviews(conn, changes)
+                    st.session_state["review_ver"] += 1
+                    st.rerun()
+                else:
+                    st.info("Nothing changed.")
+
+        st.subheader("Reviewed drops: true material vs bin")
+        cm = db.confusion(conn, start)
+        if cm.values.sum() == 0:
+            st.caption("No reviewed drops in this period yet.")
+        else:
+            st.dataframe(cm, use_container_width=True)
+            st.caption("Correct sorts are on the diagonal (glass→glass, metal→metal, ...). "
+                       "Anything in the 'reject' column was held back for manual checking.")
+
+        st.subheader("Export")
+        e1, e2 = st.columns(2)
+        e1.download_button("Download drops (CSV)", db.detections(conn).to_csv(index=False).encode(),
+                           file_name="echobin_drops.csv", mime="text/csv")
+        e2.download_button("Download bin levels (CSV)", db.levels(conn).to_csv(index=False).encode(),
+                           file_name="echobin_levels.csv", mime="text/csv")
 
 if live:
     time.sleep(every)

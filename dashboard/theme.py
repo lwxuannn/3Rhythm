@@ -66,12 +66,74 @@ def _toggle():
     st.session_state["appearance"] = "Light" if is_dark() else "Dark"
 
 
-def theme_toggle():
-    """The sun / moon switch. Put it in the sidebar so every page has it."""
+def _toggle_css(dark):
+    """The original sun / moon bubble switch (104 x 48 pill with a sliding white circle)."""
+    track = "#343e63" if dark else "#dbe1e9"
+    inactive = "#b6c0db" if dark else "#596477"
+    active = "#4358b8" if dark else "#9e5100"
+    offset = "52px" if dark else "0"
+    border = DARK["border"] if dark else LIGHT["border"]
+    return f"""
+.stApp .st-key-appearance_toggle button {{
+    position: relative; isolation: isolate; display: grid; place-items: center;
+    width: 104px; height: 48px; min-height: 48px; padding: 0;
+    border: 1px solid {border}; border-radius: 999px;
+    background: {track}; color: {inactive};
+    box-shadow: inset 0 2px 6px rgb(10 20 40 / 25%);
+}}
+.stApp .st-key-appearance_toggle button:hover {{ border-color: {border}; box-shadow: inset 0 2px 6px rgb(10 20 40 / 25%); }}
+.stApp .st-key-appearance_toggle button::before {{
+    content: ""; position: absolute; z-index: -1; top: 2px; left: 3px;
+    width: 42px; height: 42px; border-radius: 50%;
+    background: linear-gradient(#fff, #e9edf5);
+    box-shadow: 0 2px 5px rgb(10 20 40 / 28%);
+    transform: translateX({offset}); transition: transform 160ms ease-out;
+}}
+.stApp .st-key-appearance_toggle button p {{
+    margin: 0; font: 21px/1 "Segoe UI Symbol", system-ui, sans-serif;
+    color: {inactive}; white-space: nowrap;
+}}
+.stApp .st-key-appearance_toggle button strong {{ color: {active}; font-weight: 600; }}
+.stApp .st-key-appearance_toggle button:focus-visible {{ outline: 2px solid #3686e8; outline-offset: 2px; }}
+@media (prefers-reduced-motion: reduce) {{
+    .stApp .st-key-appearance_toggle button::before {{ transition: none; }}
+}}
+"""
+
+
+def _logout():
+    st.session_state["signed_in"] = False
+
+
+def top_bar():
+    """Top right of every page: profile (avatar, Admin, signed-in state, Log in / Log out)
+    and the light / dark switch. The choice is kept when moving between pages."""
     dark = is_dark()
-    st.button("☾  Dark mode" if not dark else "☀  Light mode", key="appearance_toggle",
-              help="Switch between light and dark colours", on_click=_toggle,
-              use_container_width=True)
+    signed_in = bool(st.session_state.get("signed_in"))
+    with st.container(key="topbar"):
+        spacer, profile, switch = st.columns([5, 3.2, 1.25], vertical_alignment="center")
+        spacer.container(key="topbar_spacer")
+        with profile, st.container(key="profile"):
+            who, action = st.columns([1.7, 1], vertical_alignment="center")
+            state = ('<span class="eb-dot live"></span> Signed in' if signed_in
+                     else '<span class="eb-dot off"></span> Not signed in')
+            who.markdown(
+                f'<div class="eb-profile"><div class="eb-avatar" aria-hidden="true">'
+                f'<svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="8.5" r="4" '
+                f'fill="currentColor"/><path d="M4 20c1.4-4 4.6-6 8-6s6.6 2 8 6" fill="currentColor"/>'
+                f'</svg></div><div><div class="eb-profile-name">Admin</div>'
+                f'<div class="eb-profile-state">{state}</div></div></div>',
+                unsafe_allow_html=True)
+            if signed_in:
+                action.button("Log out", key="profile_logout", on_click=_logout,
+                              use_container_width=True)
+            else:
+                action.markdown('<a class="eb-login-link" href="#admin-sign-in">Log in</a>',
+                                unsafe_allow_html=True)
+        with switch:
+            icons = "☀\u2003\u2002**☾**" if dark else "**☀**\u2003\u2002☾"
+            st.button(icons, key="appearance_toggle", on_click=_toggle,
+                      help="Switch to light mode" if dark else "Switch to dark mode")
 
 
 def _dark_alerts():
@@ -127,7 +189,8 @@ def apply():
     background: color-mix(in srgb, {c['accent']} 16%, transparent);
 }}
 [data-testid="stSidebar"] svg {{ fill: {c['muted']}; }}
-[data-testid="stSidebarCollapseButton"] svg, [data-testid="stExpandSidebarButton"] svg {{ color: {c['text']}; fill: {c['text']}; }}
+[data-testid="stSidebarCollapseButton"] svg, [data-testid="stExpandSidebarButton"] svg,
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] svg {{ color: {c['text']}; fill: {c['text']}; }}
 
 /* ---------- inputs: password, select, slider, checkbox */
 .stApp [data-baseweb="input"], .stApp [data-baseweb="base-input"],
@@ -266,7 +329,7 @@ def apply():
 .eb-sim-banner b {{ color: {c['text']}; }}
 
 /* ---------- bin tanks */
-.eb-bins {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }}
+.eb-bins {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 14px; }}
 .eb-bin {{
     background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 18px;
     box-shadow: {c['shadow']}; padding: 1rem; display: flex; flex-direction: column; gap: .6rem;
@@ -298,8 +361,68 @@ def apply():
 .eb-bar {{ height: 6px; border-radius: 4px; background: {c['border']}; overflow: hidden; grid-column: 1 / -1; }}
 .eb-bar > i {{ display: block; height: 100%; border-radius: 4px; }}
 
-/* ---------- login card */
-.eb-login-note {{ color: {c['muted']}; text-align: center; font-size: .9rem; margin-top: .6rem; }}
+/* ---------- top bar: profile + switch */
+{_toggle_css(dark)}
+.stApp .st-key-topbar {{ margin-bottom: .2rem; }}
+.stApp .st-key-topbar [data-testid="stColumn"]:last-child [data-testid="stButton"] {{
+    display: flex; justify-content: flex-end;
+}}
+.stApp .st-key-profile {{
+    background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 999px;
+    box-shadow: {c['shadow']}; padding: 4px 6px 4px 6px;
+}}
+.eb-profile {{ display: flex; align-items: center; gap: .6rem; }}
+.eb-avatar {{
+    width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    background: {c['hero']}; color: #fff;
+}}
+.eb-profile-name {{ font-weight: 700; color: {c['text']}; line-height: 1.1; }}
+.eb-profile-state {{ font-size: .78rem; color: {c['muted']}; display: flex; align-items: center; gap: .35rem; }}
+.stApp .st-key-profile_logout button {{ border-radius: 999px; min-height: 36px; }}
+.stApp .st-key-profile [data-testid="stHorizontalBlock"] {{ flex-wrap: nowrap; }}
+.stApp .st-key-profile [data-testid="stColumn"] {{ min-width: 0; }}
+.eb-login-link {{
+    display: block; white-space: nowrap; text-align: center; border-radius: 999px; padding: .45rem .8rem;
+    background: {c['accent']}; color: #fff !important; font-weight: 650; text-decoration: none;
+}}
+
+/* ---------- sign-in card: same width and corners as the title card */
+.stApp .st-key-login_card {{
+    background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 22px;
+    box-shadow: {c['shadow']}; padding: 1.4rem 1.8rem; overflow: hidden;
+}}
+.stApp .st-key-login_card [data-testid="stForm"] {{
+    border: none; box-shadow: none; padding: 0; background: transparent;
+}}
+.eb-login-art {{
+    border-radius: 18px; background: {c['surface2']}; border: 1px solid {c['border']};
+    padding: .6rem; height: 100%;
+}}
+.eb-login-art svg {{ width: 100%; height: auto; display: block; }}
+.eb-login-note {{ color: {c['muted']}; font-size: .9rem; margin-top: .6rem; }}
+.eb-login-note b {{ color: {c['text']}; }}
+
+/* ---------- dashboard controls card */
+.stApp .st-key-card_controls h3 {{ margin-bottom: .2rem; }}
+.eb-ctrl-value {{
+    display: inline-block; margin: -.3rem 0 .4rem; padding: .15rem .6rem; border-radius: 999px;
+    background: {c['surface2']}; border: 1px solid {c['border']}; font-size: .82rem;
+    font-weight: 650; color: {c['text']};
+}}
+.eb-ctrl-meta {{ font-size: .8rem; color: {c['muted']}; line-height: 1.5; }}
+.eb-ctrl-meta b {{ color: {c['text']}; }}
+.stApp .stSlider [data-baseweb="slider"] div[role="slider"] {{ box-shadow: 0 0 0 4px color-mix(in srgb, {c['accent']} 25%, transparent); }}
+.stApp .stSlider :is(p, div) {{ color: {c['text']}; }}
+.eb-source-note {{ font-size: .82rem; color: {c['muted']}; margin: -.4rem 0 .9rem .2rem; }}
+.eb-source-note a {{ color: {c['accent']}; }}
+@media (max-width: 640px) {{
+    .stApp [data-testid="stColumn"]:has(.st-key-card_controls) {{ order: -1; }}
+    .stApp [data-testid="stColumn"]:has(> div > .st-key-topbar_spacer),
+    .stApp [data-testid="stColumn"]:has(.st-key-topbar_spacer) {{ display: none; }}
+    .stApp .st-key-topbar [data-testid="stHorizontalBlock"] {{ flex-wrap: nowrap; gap: .6rem; }}
+    .stApp .st-key-topbar [data-testid="stColumn"] {{ min-width: 0; width: auto; flex: 1 1 auto; }}
+    .stApp .st-key-topbar [data-testid="stColumn"]:has(.st-key-appearance_toggle) {{ flex: 0 0 110px; }}
+}}
 </style>
 """,
         unsafe_allow_html=True,
@@ -320,23 +443,74 @@ def hero(title, subtitle, pills=()):
 
 
 def data_source():
-    """What cloud_app.py says about where the data comes from (None when app.py runs alone)."""
+    """What cloud_app.py found out about the simulator (None when app.py runs on its own)."""
     return st.session_state.get("data_source")
 
 
-def source_pills():
+def status_pills():
+    """Connection state and the time of the last real update (simulator clock, Malaysia time)."""
     src = data_source()
     if not src:
-        return [("Live data from echobin_host.py", "live")]
-    if src["kind"] == "simulation":
-        if src.get("ok"):
-            return [("SIMULATED DATA", ""), ("Connected to simulation", "live")]
-        return [("SIMULATED DATA", ""), ("Simulation not reachable", "off")]
-    return [("FAKE DEMO DATA", "")]
+        from datetime import datetime
+        return [("Live data from echobin_host.py", "live"),
+                (f"Updated {datetime.now():%H:%M:%S}", "")]
+    updated = (f"Updated {src['sim_time'][11:]}" if src.get("sim_time")
+               else "No data received yet")
+    if src.get("ok"):
+        return [("Connected to the simulator", "live"), (updated, "")]
+    if src.get("state") == "not_ready":
+        return [("Simulator needs an update", "off"), (updated, "")]
+    return [("Waking up the simulator", "off"), (updated, "")]
 
 
-def source_banner():
+def source_note():
+    """One small line under the title: where the data comes from, plus a notice when the
+    simulator cannot be reached right now."""
     src = data_source()
     if not src:
         return
-    st.markdown(f'<div class="eb-sim-banner">{src["banner"]}</div>', unsafe_allow_html=True)
+    link = html.escape(src["url"])
+    st.markdown(f'<div class="eb-source-note">Source: EchoBin simulator · '
+                f'<a href="{link}" target="_blank">{link}</a></div>', unsafe_allow_html=True)
+    if not src.get("ok"):
+        last = (f" Showing the last data received ({src['sim_time']} Malaysia time)."
+                if src.get("sim_time") else " No data has been received yet.")
+        tip = (" Opening the simulator page wakes it up; this takes about a minute."
+               if src.get("state") == "waking" else "")
+        st.warning(f"**{src['message']}**{last}{tip} The dashboard tries again on every "
+                   "refresh.", icon="⏳")
+
+
+def login_art():
+    """Inline SVG for the sign-in card: an item dropping, sound waves, five bins."""
+    c, bc = colors(), bin_colors()
+    names = ["glass", "metal", "plastic", "paper", "reject"]
+    bins = ""
+    for i, n in enumerate(names):
+        x = 22 + i * 74
+        fill = [0.55, 0.3, 0.72, 0.42, 0.18][i]
+        h = 120 * fill
+        bins += (f'<g><rect x="{x}" y="200" width="60" height="120" rx="10" fill="{c["surface"]}" '
+                 f'stroke="{bc[n]}" stroke-width="3"/>'
+                 f'<rect x="{x + 4}" y="{316 - h:.0f}" width="52" height="{h:.0f}" rx="7" '
+                 f'fill="{bc[n]}" opacity=".85"/>'
+                 f'<rect x="{x - 4}" y="192" width="68" height="12" rx="6" fill="{bc[n]}"/>'
+                 f'<text x="{x + 30}" y="344" text-anchor="middle" font-size="13" '
+                 f'font-family="Inter, sans-serif" font-weight="600" fill="{c["muted"]}">'
+                 f'{n.title()}</text></g>')
+    waves = "".join(
+        f'<path d="M{200 - r} 128 Q200 {128 - r * 0.55} {200 + r} 128" fill="none" '
+        f'stroke="{c["accent"]}" stroke-width="3" stroke-linecap="round" opacity="{o}"/>'
+        for r, o in ((34, .9), (56, .6), (78, .35)))
+    return (f'<div class="eb-login-art"><svg viewBox="0 0 400 360" role="img" '
+            f'aria-label="An item drops onto the boards, its sound is analysed and it is '
+            f'sorted into one of five bins">'
+            f'<rect x="120" y="128" width="160" height="10" rx="5" fill="{c["border"]}"/>'
+            f'{waves}'
+            f'<g><rect x="185" y="40" width="30" height="58" rx="9" fill="{bc["plastic"]}"/>'
+            f'<rect x="192" y="30" width="16" height="14" rx="4" fill="{bc["plastic"]}"/>'
+            f'<path d="M178 18 v14 M222 18 v14 M200 6 v12" stroke="{c["muted"]}" '
+            f'stroke-width="3" stroke-linecap="round"/></g>'
+            f'<path d="M200 150 C200 170 {22 + 2 * 74 + 30} 170 {22 + 2 * 74 + 30} 186" '
+            f'fill="none" stroke="{c["muted"]}" stroke-width="2.5" stroke-dasharray="6 6"/>'
+            f'{bins}</svg></div>')

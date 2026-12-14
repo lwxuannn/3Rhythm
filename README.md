@@ -160,11 +160,10 @@ In a second terminal, in the same folder:
 
 ```bash
 pip install -r dashboard/requirements.txt
-set ECHOBIN_ADMIN_PASSWORD=your-password          # Mac/Linux: export ...
-python -m streamlit run dashboard/app.py
+python -m streamlit run dashboard/app.py          # password: demo
 ```
 
-To try it with fake data first, see [dashboard/README.md](dashboard/README.md).
+To see live data from the EchoBin simulator, see [dashboard/README.md](dashboard/README.md).
 
 ## Admin dashboard
 

@@ -45,7 +45,7 @@ Options:
 |---|---|
 | `--fresh` | Moves the old `SIMULATED_DATA/` aside (renamed, not deleted) and starts empty |
 | `--scripted` | No AI. The label is the sample's folder name. The page shows a purple **SCRIPTED – NO AI** badge |
-| `--telegram` | Also sends real Telegram alerts (needs `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID`) |
+| `--telegram` | Runs the real worker bot on the simulated levels: FULL, REMINDER and EMPTIED messages, the "I'm on it" button and /status (needs `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID`). Only one program may listen for /status per bot token, so don't run it together with `echobin_host.py live` or `telegram_demo.py` on the same bot. For tests, `ECHOBIN_TELEGRAM_API_BASE` points the bot at a fake Telegram server. |
 | `--port 8765` | Change the port |
 | `--wokwi` | Also send each result to the Wokwi sketch over public MQTT, so the Wokwi servos move too. See `simulation/wokwi_echobin_mqtt/README.md` |
 
@@ -68,7 +68,7 @@ What is different online (`--public`, or `ECHOBIN_PUBLIC=1`):
 | Admin dashboard link | http://localhost:8501 | hidden, or set `ECHOBIN_DASHBOARD_URL` |
 | Telegram / Wokwi | only with `--telegram` / `--wokwi` | same |
 
-Demo data written online is lost when the server restarts.
+Simulator data written online is lost when the server restarts.
 
 ### Render (free web service)
 

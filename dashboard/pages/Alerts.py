@@ -12,6 +12,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import alert_stats  # noqa: E402
+import auth  # noqa: E402
 import theme  # noqa: E402
 from charts import echo_chart  # noqa: E402
 
@@ -20,33 +21,34 @@ ALERTS_CSV = DATA_DIR / "telegram_alerts.csv"
 
 st.set_page_config(page_title="EchoBin Alerts", page_icon="🔔", layout="wide")
 theme.apply()                      # same light / dark mode as the Dashboard page
-with st.sidebar:
-    theme.theme_toggle()
-    st.button("↻ Refresh alerts", use_container_width=True)
+theme.top_bar()
 
-# Same admin gate as the main page: sign in there first.
-if not st.session_state.get("signed_in"):
-    theme.hero("Bin alerts", "Full-bin alerts and how fast they were handled")
-    st.warning("Please sign in on the Dashboard page first, then come back here.")
-    st.stop()
+TITLE = "Bin alerts"
+SUBTITLE = "Full-bin alerts for the workers, and how fast each bin was emptied"
+auth.require_login(TITLE, SUBTITLE)
 
-theme.hero("Bin alerts", "Full-bin alerts sent to the workers, and how fast each bin was emptied",
-           theme.source_pills())
-theme.source_banner()
+theme.hero(TITLE, SUBTITLE, theme.status_pills())
+theme.source_note()
 src = theme.data_source()
-if src and src["kind"] == "simulation":
-    st.caption("In the simulation a FULL alert is logged when a bin slider passes 80%, and "
-               "EMPTIED when it goes back to 75% or lower. The online simulation does not "
-               "send real Telegram messages, and nobody presses 'I'm on it', so worker "
-               "responses stay at 0.")
+if src:
+    if src.get("telegram"):
+        st.caption("The simulator runs the Telegram bot: FULL, REMINDER and EMPTIED messages "
+                   "below were really sent (see the Telegram column).")
+    else:
+        st.caption("Simulator alerts: FULL when a bin slider passes 80%, EMPTIED when it goes "
+                   "back to 75% or lower. Telegram is off in the simulator, so no message was "
+                   "sent and nobody can press 'I'm on it'.")
 else:
     st.caption("Messages the Telegram bot sent to the workers' group, and how quickly each "
-               "full bin was handled. Updated every time you reload the page.")
+               "full bin was handled.")
+if st.button("↻ Refresh alerts", key="refresh_alerts"):
+    st.rerun()
 
 df = alert_stats.load(ALERTS_CSV)
 if df.empty:
-    if src and src["kind"] == "simulation":
-        st.info("No alerts yet. Push a bin slider in the simulation above 80% and press Refresh.")
+    if src:
+        st.info("**No alerts yet.** Push a bin slider in the EchoBin simulator above 80%, "
+                "then press Refresh alerts.", icon="🔔")
     else:
         st.info("No alerts yet. They appear here once `echobin_host.py live` (or "
                 "`telegram_demo.py`) has sent its first message.")
@@ -61,6 +63,9 @@ c3.metric("Worker responses", s["responses"], help="Times a worker pressed 'I'm 
 c4.metric("Bins emptied", s["emptied"])
 c5.metric("Failed sends", s["failed"], help="Messages Telegram did not accept "
           "(no internet, wrong token or the bot was removed from the group).")
+if s["not_sent"]:
+    st.caption(f"{s['not_sent']} of these alerts are simulator alerts: no Telegram message "
+               "was sent for them, so they count neither as sent nor as failed.")
 
 ep = alert_stats.episodes(df)
 waiting = ep[ep["emptied_at"].isna()]
@@ -103,9 +108,11 @@ table[["Min to respond", "Min to empty"]] = table[["Min to respond", "Min to emp
 st.dataframe(table, hide_index=True, use_container_width=True)
 
 st.subheader("Message log")
-log = df.sort_values("time", ascending=False).rename(columns={
+log = df.sort_values("time", ascending=False)[
+    ["time", "kind", "bin", "percent", "telegram", "by", "source"]].rename(columns={
     "time": "Time", "kind": "Type", "bin": "Bin", "percent": "Fullness (%)",
-    "delivered": "Delivered", "by": "Worker"})
+    "telegram": "Telegram", "by": "Worker", "source": "Source"})
+log["Source"] = log["Source"].replace("", "Telegram bot")
 st.dataframe(log, hide_index=True, use_container_width=True)
-st.download_button("Download alert log (CSV)", df.to_csv(index=False).encode(),
+st.download_button("Download alert log (CSV)", log.to_csv(index=False).encode(),
                    file_name="echobin_alerts.csv", mime="text/csv")

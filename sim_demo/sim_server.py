@@ -117,6 +117,7 @@ def level_heartbeat():
         for b, pct in current.items():
             mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
             write_level_to_db(stamp, b, pct, mm)
+            telegram_update(b, pct)
 
 
 lock = threading.Lock()
@@ -226,7 +227,15 @@ def dashboard_export(query):
                 lvl_db = []
             finally:
                 conn.close()
+    tg_log = []
+    if TELEGRAM_LOG.exists():
+        with open(TELEGRAM_LOG, newline="", encoding="utf-8", errors="replace") as f:
+            tg_log = list(csv.reader(f))[1:][-EXPORT_MAX_ROWS:]
+    now = time.time()
     return {"simulated": True, "session": session_id(), "server_time": time.strftime(TS),
+            "server_epoch": round(now, 3),
+            "server_utc_offset": time.localtime(now).tm_gmtoff,   # seconds east of UTC
+            "telegram_log": tg_log,
             "mode": state["classifier"].mode, "telegram": state["telegram"],
             "full_alert": FULL_ALERT_PERCENT, "full_reset": FULL_ALERT_RESET_PERCENT,
             "conf_min": CONF_MIN,
@@ -261,21 +270,43 @@ def safe_sample(name):
     return p
 
 
-def telegram(bin_name, pct):
-    if not state["telegram"]:
-        print(f"[SIM] Telegram alert would be sent: {bin_name} {pct}% (start with --telegram to send)")
-        return
+TELEGRAM_LOG = DATA_DIR / "telegram_alerts.csv"   # written by the bot, read by the dashboard
+
+
+def telegram_start():
+    """--telegram: run the same worker bot as `echobin_host.py live` (FULL, REMINDER and
+    EMPTIED messages, the "I'm on it" button and /status), fed with the simulated levels.
+    Only ONE program may listen for /status per bot token, so don't run this at the same
+    time as echobin_host.py live or telegram_demo.py with the same bot."""
     try:
         sys.path.insert(0, str(ROOT))
         from echobin_telegram import WorkerNotifier   # reuse, do not copy the token logic
         notifier = WorkerNotifier.from_env()
+        fake_api = os.environ.get("ECHOBIN_TELEGRAM_API_BASE", "").strip()
+        if fake_api:                                  # for tests with a fake Telegram server
+            notifier.api_base = fake_api.rstrip("/")
+        notifier.log_file = str(TELEGRAM_LOG)
         if not notifier.enabled:
             print("Telegram not configured; set ECHOBIN_TELEGRAM_BOT_TOKEN and "
                   "ECHOBIN_TELEGRAM_CHAT_ID to enable phone alerts.")
-            return
-        notifier.send_text(f"EchoBin alert: the {bin_name} (SIMULATED) bin is {pct}% full.")
+            return None
+        notifier.start()
+        return notifier
     except Exception as exc:
-        print("Telegram alert failed:", type(exc).__name__)
+        print("Telegram bot could not start:", type(exc).__name__)
+        return None
+
+
+def telegram_update(bin_name, pct):
+    """Every simulated level reading goes to the bot; it decides what to send."""
+    notifier = state.get("notifier")
+    if notifier is not None:
+        notifier.update(bin_name, pct)
+
+
+def telegram(bin_name, pct):
+    if state.get("notifier") is None:
+        print(f"[SIM] Telegram alert would be sent: {bin_name} {pct}% (start with --telegram to send)")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -469,6 +500,7 @@ class Handler(BaseHTTPRequestHandler):
                         state["last_pct"][b] = pct
                         if not write_level_to_db(stamp, b, pct, mm):
                             append_row(LEV_CSV, hdr, [stamp, "LEVEL", b, pct, mm])
+                    telegram_update(b, pct)
                     if pct >= FULL_ALERT_PERCENT and state["alert_armed"][b]:
                         state["alert_armed"][b] = False
                         append_row(LEV_CSV, hdr, [stamp, "FULL", b, pct, mm])
@@ -524,6 +556,9 @@ def main():
                 model = picked
     state["classifier"], state["reason"] = load_classifier(model, args.scripted)
     state["telegram"] = args.telegram
+    state["notifier"] = telegram_start() if args.telegram else None
+    if args.telegram and state["notifier"] is None:
+        state["telegram"] = False
     state["wokwi"], state["topic"], state["mqtt_host"] = args.wokwi, args.topic, args.mqtt_host
     if args.wokwi:
         print(f"Wokwi bridge ON: results go to {args.mqtt_host}:{MQTT_PORT} topic {args.topic}")

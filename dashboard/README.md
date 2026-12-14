@@ -2,8 +2,8 @@
 
 For the admin only (not for users). Shows how well the sorter is doing and how full each bin is.
 
-> **Live dashboard:** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/
-> The website version (`cloud_app.py`) shows **simulated** data from the online sorting simulation (https://echobin.onrender.com), clearly labelled. See "Website version" below.
+> **Live dashboard:** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/ (password: `demo`)
+> Live data from the EchoBin simulator (https://echobin.onrender.com). See "Website version" below.
 
 ## What it shows
 
@@ -26,36 +26,30 @@ pip install -r dashboard/requirements.txt
 streamlit run dashboard/app.py        # password: demo
 ```
 
-Run it from the folder where `echobin_host.py live` writes `detections.csv` and `bin_levels.csv`. The dashboard copies new rows into `echobin.db` (SQLite) every time the page refreshes, so nothing needs to change in the host script. Turn on **Live mode** in the sidebar to refresh automatically.
+Run it from the folder where `echobin_host.py live` writes `detections.csv` and `bin_levels.csv`. The dashboard copies new rows into `echobin.db` (SQLite) every time the page refreshes, so nothing needs to change in the host script. Turn on **Live mode** in the Dashboard controls card to refresh automatically.
 
 The password is `demo` (shown on the login page). To use another one, set `ECHOBIN_ADMIN_PASSWORD` before starting Streamlit (on the website: an app secret with that name); the login page then stops showing the hint. This is basic protection for a demo, not real security.
 
 ## Try it before the hardware works
 
-```bash
-python dashboard/make_demo_data.py --out demo_data --days 3
-# Windows:  set ECHOBIN_DATA_DIR=demo_data
-export ECHOBIN_DATA_DIR=demo_data
-streamlit run dashboard/app.py
-```
+Run the website version on your laptop with the EchoBin simulator (next section). It shows live data from the EchoBin simulator: drop an item there and it appears on the dashboard.
 
-The demo data is fake. Keep it in its own folder.
+## Website version (`cloud_app.py`): live data from the EchoBin simulator
 
-## Website version (`cloud_app.py`), linked to the simulation
-
-`cloud_app.py` is the entry file for Streamlit Community Cloud. It picks the data source, then shows two pages in the sidebar: **Dashboard** (`app.py`) and **Bin alerts** (`pages/Alerts.py`).
+`cloud_app.py` is the entry file for Streamlit Community Cloud. It shows two pages in the sidebar: **Dashboard** (`app.py`) and **Bin alerts** (`pages/Alerts.py`).
 
 | Setting (app secret or environment variable) | Default | What it does |
 |---|---|---|
 | `ECHOBIN_ADMIN_PASSWORD` | `demo` | Admin password |
-| `ECHOBIN_DATA_SOURCE` | `simulation` | `simulation` = live data from the sorting simulation, `demo` = the old fake data |
-| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the simulation server |
+| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the EchoBin simulator |
 
-How the link works: the simulation server (`sim_demo/sim_server.py`) has a read-only endpoint, `GET /api/dashboard_export`. Every few seconds the dashboard (`sim_link.py`) asks it for new drops and bin levels and copies them into its own `echobin.db`. Turn on **Live mode** (on by default with the simulation) and every drop or bin-slider change in the simulation appears within a few seconds. FULL alerts (slider above 80%) and EMPTIED (back to 75% or lower) appear on the Bin alerts page.
+How the link works: the simulator (`sim_demo/sim_server.py`) has a read-only endpoint, `GET /api/dashboard_export`. On every refresh the dashboard (`sim_link.py`) asks it for the new drops, bin levels and alerts only, and copies them into its own `echobin.db`, so nothing is counted twice. With **Live mode** on (the default, in the Dashboard controls card) every drop or bin-slider change appears within one refresh.
 
-Everything shown is labelled **SIMULATED DATA**. The free online simulation sleeps after 15 minutes without visitors; the dashboard then says "simulation not reachable" until someone opens https://echobin.onrender.com and it wakes up (about a minute). When the simulation restarts, its data starts empty and the dashboard starts over too.
+- **Times** are Malaysia time (UTC+8) everywhere: drop times, "x min ago", charts, periods and alerts. "Updated" in the title is the simulator's own clock at its last successful answer, so it stops when the simulator cannot be reached.
+- **No made-up data.** If the simulator is asleep the page says "Waking up the simulator", keeps the last data it received and tries again on every refresh. The free online simulator sleeps after 15 minutes without visitors; opening https://echobin.onrender.com wakes it up in about a minute. When it restarts, its data starts empty and the dashboard starts over too (reviews saved on the website are lost then).
+- **Bin alerts.** FULL when a bin slider passes 80%, EMPTIED when it goes back to 75% or lower. These rows say "Simulator alert (no Telegram message sent)". If the simulator runs with `--telegram`, the page shows the bot's real message log instead (Sent / Failed).
 
-Use it with the simulation on your own laptop:
+Use it with the simulator on your own laptop:
 
 ```bash
 python sim_demo/sim_server.py                       # terminal 1
@@ -64,11 +58,11 @@ export ECHOBIN_SIM_URL=http://127.0.0.1:8765        # terminal 2
 python -m streamlit run dashboard/cloud_app.py      # password: demo
 ```
 
-The public website cannot reach `127.0.0.1` on your laptop, so the website uses the online simulation and a laptop dashboard uses the laptop simulation.
+The public website cannot reach `127.0.0.1` on your laptop, so the website uses the online simulator and a laptop dashboard uses the laptop simulator.
 
 ## Look and feel
 
-`theme.py` holds the light and dark colours, fonts and card styles for every page; `charts.py` holds the charts. The light/dark switch in the sidebar is remembered when you move between pages.
+`theme.py` holds the light and dark colours, fonts, cards, the profile box and the sun/moon switch (top right of every page, remembered between pages); `charts.py` holds the charts; `auth.py` the sign-in card; `sim_link.py` the link to the simulator.
 
 ## Database
 
@@ -78,4 +72,4 @@ The public website cannot reach `127.0.0.1` on your laptop, so the website uses 
 
 - Bin percentages only appear after each distance sensor is calibrated (`CAL EMPTY <bin>` and `CAL FULL <bin>`).
 - Times are the laptop's local time, as written by `echobin_host.py`.
-- Add `echobin.db`, `detections.csv`, `bin_levels.csv` and `demo_data/` to `.gitignore`.
+- Add `echobin.db`, `detections.csv` and `bin_levels.csv` to `.gitignore`.
