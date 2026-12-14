@@ -1,0 +1,295 @@
+{
+  "version": 1,
+  "author": "EchoBin (simulation)",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "top",
+      "top": -200,
+      "left": 220,
+      "attrs": {
+        "horn": "double",
+        "hornColor": "#1e88e5"
+      }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "middle",
+      "top": -80,
+      "left": 220,
+      "attrs": {
+        "horn": "double",
+        "hornColor": "#43a047"
+      }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "chute",
+      "top": 40,
+      "left": 220,
+      "attrs": {
+        "horn": "single",
+        "hornColor": "#e53935"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "alert",
+      "top": 180,
+      "left": 240,
+      "attrs": {
+        "color": "red",
+        "label": "BIN FULL"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 220,
+      "left": 180,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_glass",
+      "top": 320,
+      "left": -40,
+      "rotate": 0,
+      "attrs": {
+        "travelLength": "30",
+        "label": "glass level"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_metal",
+      "top": 390,
+      "left": -40,
+      "rotate": 0,
+      "attrs": {
+        "travelLength": "30",
+        "label": "metal level"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_plastic",
+      "top": 460,
+      "left": -40,
+      "rotate": 0,
+      "attrs": {
+        "travelLength": "30",
+        "label": "plastic level"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_paper",
+      "top": 530,
+      "left": -40,
+      "rotate": 0,
+      "attrs": {
+        "travelLength": "30",
+        "label": "paper level"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_reject",
+      "top": 600,
+      "left": -40,
+      "rotate": 0,
+      "attrs": {
+        "travelLength": "30",
+        "label": "reject level"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "esp:15",
+      "top:PWM",
+      "blue",
+      []
+    ],
+    [
+      "esp:16",
+      "middle:PWM",
+      "green",
+      []
+    ],
+    [
+      "esp:17",
+      "chute:PWM",
+      "red",
+      []
+    ],
+    [
+      "esp:5V",
+      "top:V+",
+      "orange",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "top:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:5V",
+      "middle:V+",
+      "orange",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "middle:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:5V",
+      "chute:V+",
+      "orange",
+      []
+    ],
+    [
+      "esp:GND.1",
+      "chute:GND",
+      "black",
+      []
+    ],
+    [
+      "esp:21",
+      "r1:1",
+      "red",
+      []
+    ],
+    [
+      "r1:2",
+      "alert:A",
+      "red",
+      []
+    ],
+    [
+      "alert:C",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "esp:1",
+      "pot_glass:SIG",
+      "purple",
+      []
+    ],
+    [
+      "pot_glass:VCC",
+      "esp:3V3.1",
+      "red",
+      []
+    ],
+    [
+      "pot_glass:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "esp:2",
+      "pot_metal:SIG",
+      "purple",
+      []
+    ],
+    [
+      "pot_metal:VCC",
+      "esp:3V3.1",
+      "red",
+      []
+    ],
+    [
+      "pot_metal:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "esp:3",
+      "pot_plastic:SIG",
+      "purple",
+      []
+    ],
+    [
+      "pot_plastic:VCC",
+      "esp:3V3.1",
+      "red",
+      []
+    ],
+    [
+      "pot_plastic:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "esp:7",
+      "pot_paper:SIG",
+      "purple",
+      []
+    ],
+    [
+      "pot_paper:VCC",
+      "esp:3V3.1",
+      "red",
+      []
+    ],
+    [
+      "pot_paper:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "esp:10",
+      "pot_reject:SIG",
+      "purple",
+      []
+    ],
+    [
+      "pot_reject:VCC",
+      "esp:3V3.1",
+      "red",
+      []
+    ],
+    [
+      "pot_reject:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

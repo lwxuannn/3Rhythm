@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EchoBin – sorting simulation</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0f1419; --panel: #182029; --line: #2a3542; --text: #e6edf3; --muted: #8b98a5;
+    --glass: #4fb3bf; --metal: #9aa5b1; --plastic: #f2b134; --paper: #c08b5c; --reject: #d9534f;
+    --sim: #ff7a1a; --ok: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 20px; margin: 0; }
+  header .tag { color: var(--muted); }
+  .simbanner { margin-left: auto; background: var(--sim); color: #111; font-weight: 700;
+               padding: 6px 12px; border-radius: 6px; letter-spacing: .3px; }
+  main { display: grid; grid-template-columns: 290px 1fr 360px; gap: 14px; padding: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
+              margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700; letter-spacing: .4px; }
+  .b-sim { background: var(--sim); color: #111; }
+  .b-ai { background: var(--ok); color: #111; }
+  .b-script { background: #a371f7; color: #111; }
+  .col { display: flex; flex-direction: column; gap: 14px; }
+  select, button { font: inherit; color: var(--text); background: #0f1720; border: 1px solid var(--line);
+                   border-radius: 6px; padding: 7px 9px; }
+  select { width: 100%; }
+  button { cursor: pointer; }
+  button.primary { background: #238636; border-color: #2ea043; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .small { font-size: 12px; color: var(--muted); }
+  svg { width: 100%; height: auto; display: block; }
+  #log { font: 12px/1.45 ui-monospace, Consolas, monospace; height: 170px; overflow-y: auto;
+         background: #0b0f14; border-radius: 6px; padding: 8px; white-space: pre-wrap; }
+  .prob { display: grid; grid-template-columns: 60px 1fr 46px; gap: 8px; align-items: center; margin: 3px 0; }
+  .bar { height: 12px; background: #0b0f14; border-radius: 3px; position: relative; overflow: hidden; }
+  .bar > i { position: absolute; inset: 0 auto 0 0; width: 0; transition: width .5s; }
+  .bar .thr { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff8; }
+  #result { font-size: 26px; font-weight: 700; margin: 6px 0 2px; min-height: 34px; }
+  #decision { color: var(--muted); min-height: 20px; }
+  canvas { width: 100%; height: 70px; background: #0b0f14; border-radius: 6px; display: block; }
+  .servo { display: grid; grid-template-columns: 1fr 58px; margin: 4px 0; }
+  .servo b { text-align: right; font-variant-numeric: tabular-nums; }
+  #fsm { margin-top: 6px; font: 12px ui-monospace, Consolas, monospace; color: var(--plastic); }
+  .lvl { display: grid; grid-template-columns: 62px 1fr 42px 58px; gap: 6px; align-items: center; margin: 4px 0; }
+  .lvl button.empty { padding: 2px 6px; font-size: 12px; }
+  .lvl.full button.empty { background: var(--reject); color: #fff; font-weight: 700; animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .6; } }
+  .lvl input { width: 100%; }
+  #mic.rec { background: #d73a49; color: #fff; font-weight: 700; }
+  .lvl.full span { color: var(--reject); font-weight: 700; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .stats div { background: #0b0f14; border-radius: 6px; padding: 8px 4px; }
+  .stats b { display: block; font-size: 22px; }
+  #alerts { max-height: 120px; overflow-y: auto; font-size: 12px; }
+  #alerts div { border-left: 3px solid var(--reject); padding: 3px 8px; margin: 4px 0; background: #2a1a1a; }
+  #toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-120px);
+           background: #2b1414; border: 2px solid var(--reject); padding: 10px 18px; border-radius: 10px;
+           font-weight: 600; transition: transform .35s; z-index: 10; box-shadow: 0 6px 30px #000a; }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+  footer { padding: 4px 18px 14px; color: var(--muted); font-size: 12px; }
+  a { color: #58a6ff; }
+  .mats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .mats button { text-align: left; padding: 6px 8px; }
+  .mats button.on { outline: 2px solid var(--ok); background: #13261a; font-weight: 700; }
+  .mats button small { float: right; color: var(--muted); font-weight: 400; }
+  .mats button small.done { color: var(--ok); }
+  #teachRec.rec { background: #d73a49; color: #fff; font-weight: 700; }
+  #trainResult { font-size: 12px; margin-top: 8px; }
+  #trainResult table { border-collapse: collapse; margin-top: 4px; }
+  #trainResult td { padding: 1px 6px; border-bottom: 1px solid var(--line); }
+  .big { font-size: 20px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>EchoBin</h1><span class="tag">Listen to your waste – sorting flow demo</span>
+  <span class="simbanner">SIMULATION · recorded audio · animated mechanism · simulated sensors</span>
+</header>
+
+<div id="toast"></div>
+
+<main>
+  <!-- LEFT: controls + bin levels -->
+  <div class="col">
+    <div class="panel">
+      <h2>1 · Drop an item</h2>
+      <label class="small">Recorded impact sound (WAV)</label>
+      <select id="sample"></select>
+      <div class="row" style="margin-top:10px">
+        <button id="drop" class="primary">Drop item</button>
+        <button id="auto">Auto demo</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="mic" title="Record a real drop with this laptop's microphone">&#127908; Start recording (live mic)</button>
+      </div>
+      <div id="micStatus" class="small"></div>
+      <label class="row small" style="margin-top:8px"><input type="checkbox" id="playAudio" checked> Play the impact sound</label>
+      <div id="mode" class="small" style="margin-top:8px"></div>
+    </div>
+
+    <div class="panel" id="teachPanel">
+      <h2>Teach the AI your drops <span class="badge b-sim">YOUR MIC</span></h2>
+      <div class="small">1. Tap the material you are going to drop.<br>
+        2. Tap <b>Record</b>, then drop that item on the board. Do this about 15 times for each material.<br>
+        3. Tap <b>Retrain</b>. A new model is made; the original is kept.</div>
+      <div class="mats" id="mats" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="teachRec">&#127908; Record</button>
+        <button id="teachUndo" title="Remove the last drop of this material (if it was a bad recording)">Undo last</button>
+      </div>
+      <label class="row small" style="margin-top:6px"><input type="checkbox" id="teachLoop" checked> Keep recording (one drop after another)</label>
+      <div id="teachStatus" class="small" style="min-height:18px"></div>
+      <div class="row" style="margin-top:6px"><button id="retrain" class="primary">Retrain model</button></div>
+      <div id="trainResult"></div>
+      <label class="small" style="display:block;margin-top:10px">Model in use</label>
+      <select id="modelSel"></select>
+    </div>
+
+    <div class="panel">
+      <h2>Bin fill levels <span class="badge b-sim">SIMULATED ToF</span></h2>
+      <div id="levels"></div>
+      <label class="row small" style="margin-top:6px">
+        <input type="checkbox" id="autoFill" checked> Add <input id="fillStep" type="number" value="7" min="0" max="50" style="width:46px"> % per sorted item
+      </label>
+      <div class="small" style="margin-top:6px">Real system: 5 × VL53L0X via TCA9548A. Here: sliders. Alert at ≥ 80 %, re-arms at ≤ 75 % (same as firmware).</div>
+    </div>
+
+    <div class="panel">
+      <h2>Alerts <span class="badge b-sim">SIMULATED</span></h2>
+      <div id="alerts"><span id="noAlerts" class="small">No alerts yet.</span></div>
+    </div>
+  </div>
+
+  <!-- CENTER: machine -->
+  <div class="panel">
+    <h2>2 · Mechanism <span class="badge b-sim">ANIMATION – not physics</span></h2>
+    <svg id="machine" viewBox="0 0 600 640">
+      <defs>
+        <linearGradient id="acrylic" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stop-color="#cfe8ff" stop-opacity=".75"/><stop offset="1" stop-color="#8fbfe8" stop-opacity=".45"/>
+        </linearGradient>
+      </defs>
+      <!-- housing -->
+      <rect x="180" y="20" width="240" height="190" rx="10" fill="none" stroke="#2a3542" stroke-width="2"/>
+      <text x="300" y="14" fill="#8b98a5" font-size="12" text-anchor="middle">drop opening</text>
+      <!-- mic -->
+      <g transform="translate(432,150)">
+        <rect x="0" y="-8" width="40" height="16" rx="3" fill="#2d3b4a" stroke="#58a6ff"/>
+        <text x="20" y="4" fill="#cfe8ff" font-size="9" text-anchor="middle">INMP441</text>
+        <g id="waves" opacity="0">
+          <path d="M-6,-10 Q-14,0 -6,10" fill="none" stroke="#58a6ff" stroke-width="2"/>
+          <path d="M-14,-16 Q-26,0 -14,16" fill="none" stroke="#58a6ff" stroke-width="2"/>
+        </g>
+      </g>
+      <!-- boards -->
+      <g id="boardL" transform="rotate(0 210 160)">
+        <rect x="210" y="156" width="90" height="8" fill="url(#acrylic)" stroke="#cfe8ff"/>
+      </g>
+      <g id="boardR" transform="rotate(0 390 160)">
+        <rect x="300" y="156" width="90" height="8" fill="url(#acrylic)" stroke="#cfe8ff"/>
+      </g>
+      <circle cx="210" cy="160" r="6" fill="#f2b134"/><circle cx="390" cy="160" r="6" fill="#f2b134"/>
+      <text id="lblBoardL" x="200" y="188" fill="#8b98a5" font-size="11" text-anchor="end"></text>
+      <text id="lblBoardR" x="400" y="188" fill="#8b98a5" font-size="11"></text>
+      <!-- chute -->
+      <g id="chute" transform="rotate(0 300 235)">
+        <path d="M268,228 L332,228 L316,425 L284,425 Z" fill="#26313d" stroke="#8b98a5" stroke-width="2"/>
+      </g>
+      <circle cx="300" cy="235" r="7" fill="#f2b134"/>
+      <text id="lblChute" x="198" y="242" text-anchor="end" fill="#8b98a5" font-size="11"></text>
+      <!-- bins -->
+      <g id="bins"></g>
+      <!-- item -->
+      <g id="item" opacity="0"><rect x="-13" y="-18" width="26" height="36" rx="6" id="itemShape"/></g>
+      <text id="sceneMsg" x="300" y="80" fill="#e6edf3" font-size="16" text-anchor="middle"></text>
+    </svg>
+  </div>
+
+  <!-- RIGHT: AI + servos + log -->
+  <div class="col">
+    <div class="panel">
+      <h2>3 · Sound classification <span id="aiBadge" class="badge"></span></h2>
+      <canvas id="wave" width="660" height="140"></canvas>
+      <div class="small" id="sampleInfo" style="margin-top:4px">&nbsp;</div>
+      <div id="result">–</div>
+      <div id="decision">&nbsp;</div>
+      <div id="probs" style="margin-top:8px"></div>
+    </div>
+    <div class="panel">
+      <h2>4 · Servos <span class="badge b-sim">SIMULATED</span></h2>
+      <div class="servo"><span id="sLabelL"></span><b id="sL">90°</b></div>
+      <div class="servo"><span id="sLabelR"></span><b id="sR">90°</b></div>
+      <div class="servo"><span id="sLabelC"></span><b id="sC">90°</b></div>
+      <div id="fsm">state: IDLE</div>
+    </div>
+    <div class="panel">
+      <h2>Session <span class="badge b-sim">SIMULATED DATA</span></h2>
+      <div class="stats">
+        <div><b id="stDrops">0</b><span class="small">drops</span></div>
+        <div><b id="stReject">0 %</b><span class="small">reject rate</span></div>
+        <div><b id="stAlerts">0</b><span class="small">alerts</span></div>
+      </div>
+      <div class="small" style="margin-top:8px">Also written to <code>sim_demo/SIMULATED_DATA/</code> for the
+        <a href="http://localhost:8501" target="_blank">admin dashboard</a>.</div>
+    </div>
+  </div>
+
+  <div class="panel" style="grid-column: 1 / -1">
+    <h2>Serial-style log</h2>
+    <div id="log"></div>
+  </div>
+</main>
+<footer>
+  Simulation limits: the INMP441 microphone, ToF sensors and multiplexer are not simulated – audio comes from recorded WAV files and bin levels from sliders.
+  The item's fall is an animation, not physics (no gravity, collisions, servo torque or jams). Timings follow the firmware state machine
+  (chute 0.7 s → doors open 3 s → close 0.5 s → chute home 0.7 s).
+</footer>
+
+<script>
+// ---------------------------------------------------------------- config
+// Pin labels as described for the current circuit (top=15, middle=16, chute=17).
+// Change here if the wiring changes; this page never talks to the ESP32.
+const PINS = { boardL: { name: "Door servo (top)", gpio: 15 },
+               boardR: { name: "Door servo (middle)", gpio: 16 },
+               chute:  { name: "Chute servo (bottom)", gpio: 17 } };
+const BINS = ["glass", "metal", "plastic", "paper", "reject"];        // left to right, as built
+const CHUTE_DEG = { glass: 0, metal: 45, plastic: 90, paper: 135, reject: 180 };  // firmware values
+const DOOR_CLOSED = 90, DOOR_OPEN_OFFSET = 45;                         // firmware values
+const T = { chuteSettle: 700, hold: 3000, closeSettle: 500, homeSettle: 700 };   // firmware ms
+const SERVO_SPEED = 260;   // deg/s for the animation (MG996R is roughly this fast unloaded)
+const FULL = 80, REARM = 75;
+const COLORS = { glass: "#4fb3bf", metal: "#9aa5b1", plastic: "#f2b134", paper: "#c08b5c", reject: "#d9534f", "": "#bbbbbb" };
+const BIN_X = { glass: 100, metal: 200, plastic: 300, paper: 400, reject: 500 };
+const BIN_TOP = 500, BIN_H = 120, BIN_W = 84;
+const PIVOT = { x: 300, y: 235 }, CHUTE_LEN = 190;
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const status = { mode: "?", conf_min: 0.4 };
+const levels = { glass: 20, metal: 35, plastic: 45, paper: 60, reject: 10 };
+const armed = Object.fromEntries(BINS.map(b => [b, true]));
+const stats = { drops: 0, rejects: 0, alerts: 0 };
+let busy = false;
+
+// ---------------------------------------------------------------- log
+function log(msg, color) {
+  const t = new Date().toLocaleTimeString();
+  const line = document.createElement("div");
+  line.textContent = `[${t}] ${msg}`;
+  if (color) line.style.color = color;
+  $("log").appendChild(line); $("log").scrollTop = 1e9;
+}
+
+// ---------------------------------------------------------------- servos
+const servos = { L: { cur: DOOR_CLOSED, target: DOOR_CLOSED }, R: { cur: DOOR_CLOSED, target: DOOR_CLOSED },
+                 C: { cur: 90, target: 90 } };
+// visual chute rotation for each firmware angle so the tip points at the bin
+const chuteVis = {};
+for (const b of BINS) {
+  const dx = BIN_X[b] - PIVOT.x, dy = BIN_TOP - 40 - PIVOT.y;
+  chuteVis[CHUTE_DEG[b]] = -Math.atan2(dx, dy) * 180 / Math.PI;
+}
+function chuteVisual(a) {
+  const keys = Object.keys(chuteVis).map(Number).sort((x, y) => x - y);
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (a >= keys[i] && a <= keys[i + 1]) {
+      const f = (a - keys[i]) / (keys[i + 1] - keys[i]);
+      return chuteVis[keys[i]] + f * (chuteVis[keys[i + 1]] - chuteVis[keys[i]]);
+    }
+  }
+  return 0;
+}
+function chuteTip() {
+  const th = chuteVisual(servos.C.cur) * Math.PI / 180;
+  return { x: PIVOT.x - CHUTE_LEN * Math.sin(th), y: PIVOT.y + CHUTE_LEN * Math.cos(th) };
+}
+let lastT = performance.now();
+function tick(now) {
+  const dt = (now - lastT) / 1000; lastT = now;
+  for (const s of Object.values(servos)) {
+    const d = s.target - s.cur, step = SERVO_SPEED * dt;
+    s.cur = Math.abs(d) <= step ? s.target : s.cur + Math.sign(d) * step;
+  }
+  $("boardL").setAttribute("transform", `rotate(${(DOOR_CLOSED - servos.L.cur) / DOOR_OPEN_OFFSET * 75} 210 160)`);
+  $("boardR").setAttribute("transform", `rotate(${-(servos.R.cur - DOOR_CLOSED) / DOOR_OPEN_OFFSET * 75} 390 160)`);
+  $("chute").setAttribute("transform", `rotate(${chuteVisual(servos.C.cur)} ${PIVOT.x} ${PIVOT.y})`);
+  $("sL").textContent = Math.round(servos.L.cur) + "°";
+  $("sR").textContent = Math.round(servos.R.cur) + "°";
+  $("sC").textContent = Math.round(servos.C.cur) + "°";
+  requestAnimationFrame(tick);
+}
+function setFsm(s) { $("fsm").textContent = "state: " + s; }
+
+// ---------------------------------------------------------------- bins
+function drawBins() {
+  const g = $("bins"); g.innerHTML = "";
+  for (const b of BINS) {
+    const x = BIN_X[b] - BIN_W / 2, p = levels[b], full = p >= FULL;
+    const h = BIN_H * p / 100;
+    g.insertAdjacentHTML("beforeend", `
+      <rect x="${x}" y="${BIN_TOP}" width="${BIN_W}" height="${BIN_H}" rx="4" fill="#0b0f14"
+            stroke="${full ? "#d9534f" : "#2a3542"}" stroke-width="${full ? 3 : 2}"/>
+      <rect x="${x + 3}" y="${BIN_TOP + BIN_H - h}" width="${BIN_W - 6}" height="${Math.max(0, h - 3)}"
+            fill="${COLORS[b]}" opacity=".55"/>
+      <line x1="${x}" x2="${x + BIN_W}" y1="${BIN_TOP + BIN_H * .2}" y2="${BIN_TOP + BIN_H * .2}"
+            stroke="#d9534f" stroke-dasharray="4 3" opacity=".7"/>
+      <text x="${BIN_X[b]}" y="${BIN_TOP - 8}" fill="${COLORS[b]}" font-size="13" font-weight="700"
+            text-anchor="middle">${b.toUpperCase()}</text>
+      <text x="${BIN_X[b]}" y="${BIN_TOP + BIN_H / 2 + 6}" fill="${full ? "#ff8a80" : "#e6edf3"}"
+            font-size="18" font-weight="700" text-anchor="middle">${Math.round(p)}%</text>
+      ${full ? `<text x="${BIN_X[b]}" y="${BIN_TOP + BIN_H + 16}" fill="#ff8a80" font-size="11" text-anchor="middle">⚠ FULL</text>` : ""}`);
+  }
+}
+function buildLevelControls() {
+  const box = $("levels"); box.innerHTML = "";
+  for (const b of BINS) {
+    box.insertAdjacentHTML("beforeend", `
+      <div class="lvl" id="lv-${b}"><label style="color:${COLORS[b]}">${b}</label>
+        <input type="range" min="0" max="100" value="${levels[b]}" id="rg-${b}">
+        <span id="pc-${b}">${levels[b]}%</span>
+        <button class="empty" title="Empty this bin (sets it to 0%)" id="em-${b}">Empty</button></div>`);
+    $("rg-" + b).addEventListener("input", e => setLevel(b, +e.target.value));
+    $("em-" + b).addEventListener("click", () => emptyBin(b));
+  }
+}
+function emptyBin(b) {
+  const was = Math.round(levels[b]);
+  setLevel(b, 0, true);
+  armed[b] = true;
+  log(`${b.toUpperCase()} bin emptied (${was}% -> 0%)` + (was >= FULL ? " - full alert cleared, re-armed" : ""), "#7ee787");
+}
+let levelTimer = null;
+function setLevel(b, v, fromSort) {
+  levels[b] = Math.max(0, Math.min(100, v));
+  $("rg-" + b).value = levels[b];
+  $("pc-" + b).textContent = Math.round(levels[b]) + "%";
+  $("lv-" + b).classList.toggle("full", levels[b] >= FULL);
+  drawBins();
+  clearTimeout(levelTimer);
+  levelTimer = setTimeout(sendLevels, fromSort ? 0 : 400);
+}
+async function sendLevels() {
+  try {
+    const r = await fetch("/api/levels", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ levels }) });
+    const j = await r.json();
+    for (const a of j.alerts || []) showAlert(a.bin, a.percent);
+  } catch (e) { /* server stopped */ }
+  for (const b of BINS) if (levels[b] <= REARM) armed[b] = true;
+}
+function showAlert(bin, pct) {
+  stats.alerts++; updateStats();
+  const t = new Date().toLocaleTimeString();
+  $("noAlerts") && $("noAlerts").remove();
+  $("alerts").insertAdjacentHTML("afterbegin", `<div><b>${t}</b> – ${bin.toUpperCase()} bin ${pct}% full (simulated level)</div>`);
+  $("toast").textContent = `📱 Telegram alert (simulated): EchoBin ${bin} bin is ${pct}% full`;
+  $("toast").classList.add("show");
+  setTimeout(() => $("toast").classList.remove("show"), 4000);
+  log(`FULL ALERT: ${bin} is at least ${FULL}% full (simulated)`, "#ff8a80");
+}
+function updateStats() {
+  $("stDrops").textContent = stats.drops;
+  $("stReject").textContent = stats.drops ? Math.round(100 * stats.rejects / stats.drops) + " %" : "0 %";
+  $("stAlerts").textContent = stats.alerts;
+}
+
+// ---------------------------------------------------------------- audio
+let audioCtx = null;
+async function loadWave(name) {
+  const buf = await (await fetch("/samples/" + encodeURIComponent(name).replace(/%2F/g, "/"))).arrayBuffer();
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  return await audioCtx.decodeAudioData(buf.slice(0));
+}
+function drawWave(audio, clipStart) {
+  const c = $("wave"), g = c.getContext("2d"), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  if (!audio) return;
+  const d = audio.getChannelData(0), step = Math.max(1, Math.floor(d.length / W));
+  if (clipStart != null) {
+    const x0 = clipStart / audio.duration * W, w = 1 / audio.duration * W;
+    g.fillStyle = "#58a6ff22"; g.fillRect(x0, 0, w, H);
+    g.strokeStyle = "#58a6ff"; g.strokeRect(x0, 1, w, H - 2);
+  }
+  let peak = 1e-6; for (let i = 0; i < d.length; i += 4) peak = Math.max(peak, Math.abs(d[i]));
+  g.strokeStyle = "#cfe8ff"; g.beginPath();
+  for (let x = 0; x < W; x++) {
+    let mn = 1, mx = -1;
+    for (let i = x * step; i < (x + 1) * step && i < d.length; i++) { mn = Math.min(mn, d[i]); mx = Math.max(mx, d[i]); }
+    g.moveTo(x, H / 2 - mx / peak * H * .45); g.lineTo(x, H / 2 - mn / peak * H * .45);
+  }
+  g.stroke();
+}
+// Each recording holds several drops. Find the loudest impact the same way the
+// classifier does (RMS, 512-sample frames, 128 hop at 16 kHz) and play only that one.
+function findImpact(audio) {
+  const sr = audio.sampleRate, d = audio.getChannelData(0);
+  const frame = Math.round(512 * sr / 16000), hop = Math.round(128 * sr / 16000);
+  let best = -1, bi = 0;
+  for (let i = 0; i * hop < d.length; i++) {
+    const a = Math.max(0, i * hop - (frame >> 1)), b = Math.min(d.length, a + frame);
+    let e = 0; for (let k = a; k < b; k++) e += d[k] * d[k];
+    if (e > best) { best = e; bi = i; }
+  }
+  const peak = bi * hop / sr;
+  return { peak, clipStart: Math.max(0, Math.min(peak - 0.1, audio.duration - 1)) };
+}
+const PRE_ROLL = 0.03, IMPACT_LEN = 0.8;   // seconds of sound around the one impact
+function play(audio, impact) {
+  if (!$("playAudio").checked || !audio) return;
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  const off = impact ? Math.max(0, impact.peak - PRE_ROLL) : 0;
+  const dur = impact ? Math.min(IMPACT_LEN, audio.duration - off) : audio.duration;
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain(), t = audioCtx.currentTime;
+  src.buffer = audio; src.connect(gain); gain.connect(audioCtx.destination);
+  gain.gain.setValueAtTime(1, t);
+  gain.gain.setValueAtTime(1, t + Math.max(0, dur - 0.15));
+  gain.gain.linearRampToValueAtTime(0.0001, t + dur);       // short fade, no click
+  src.start(t, off, dur);
+}
+
+// ---------------------------------------------------------------- item motion
+const item = $("item");
+function placeItem(x, y, rot = 0) { item.setAttribute("transform", `translate(${x} ${y}) rotate(${rot})`); }
+function tween(from, to, ms, ease = t => t * t) {
+  return new Promise(res => {
+    const t0 = performance.now();
+    (function step(now) {
+      const f = Math.min(1, (now - t0) / ms), e = ease(f);
+      const p = typeof from === "function" ? from() : from, q = typeof to === "function" ? to() : to;
+      placeItem(p.x + (q.x - p.x) * e, p.y + (q.y - p.y) * e, (p.r || 0) + ((q.r || 0) - (p.r || 0)) * e);
+      f < 1 ? requestAnimationFrame(step) : res();
+    })(performance.now());
+  });
+}
+function binSurface(b) { return { x: BIN_X[b], y: BIN_TOP + BIN_H - BIN_H * levels[b] / 100 - 18 }; }
+
+// ---------------------------------------------------------------- probability bars
+function drawProbs(probs, best) {
+  const box = $("probs"); box.innerHTML = "";
+  for (const [c, p] of Object.entries(probs || {})) {
+    box.insertAdjacentHTML("beforeend", `
+      <div class="prob"><span style="color:${COLORS[c] || "#ccc"}">${c}</span>
+        <div class="bar"><i style="background:${COLORS[c] || "#ccc"};${c === best ? "" : "opacity:.5"}" data-w="${p * 100}"></i>
+          <span class="thr" style="left:${status.conf_min * 100}%"></span></div>
+        <span style="text-align:right">${Math.round(p * 100)}%</span></div>`);
+  }
+  requestAnimationFrame(() => box.querySelectorAll("i").forEach(i => i.style.width = i.dataset.w + "%"));
+}
+
+// ---------------------------------------------------------------- one sort cycle
+async function dropItem(sampleName, live) {
+  if (busy) return; busy = true;
+  $("drop").disabled = true;
+  const opt = live ? null : [...$("sample").options].find(o => o.value === sampleName);
+  const folder = opt ? opt.dataset.folder : "";
+  $("itemShape").setAttribute("fill", COLORS[folder] || "#bbbbbb");
+  $("result").textContent = "…"; $("decision").innerHTML = "&nbsp;"; drawProbs({});
+  $("sampleInfo").textContent = live ? "Sample: LIVE MIC – a real drop recorded just now (no label)"
+                                     : `Sample: ${sampleName}` + (folder ? `  (recorded as: ${folder})` : "");
+
+  let audio = null, impact = null;
+  try { audio = live ? live.audio : await loadWave(sampleName); impact = findImpact(audio); }
+  catch (e) { log("Could not decode WAV in the browser: " + e); }
+  drawWave(audio, impact ? impact.clipStart : null);
+
+  // 1. item falls onto the closed boards
+  setFsm("IDLE – waiting for impact");
+  item.setAttribute("opacity", 1);
+  // start the one impact sound slightly before contact so the bang lands on it
+  // (live mic: the real sound already happened in the room, so don't replay it)
+  if (!live) setTimeout(() => play(audio, impact), Math.max(0, 450 - PRE_ROLL * 1000));
+  await tween({ x: 300, y: 30 }, { x: 300, y: 138 }, 450);
+  $("waves").setAttribute("opacity", 1);
+  log(live ? "LIVE MIC: real impact recorded by the laptop microphone – sending it to the model"
+           : "Impact detected on acrylic boards – capturing 1 s clip", live ? "#ffa657" : undefined);
+  $("sceneMsg").textContent = "Listening… classifying the impact sound";
+
+  // 2. classify on the laptop
+  let r;
+  try {
+    const resp = live
+      ? await fetch("/api/classify_live", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: live.wav })
+      : await fetch("/api/classify", { method: "POST", headers: { "Content-Type": "application/json" },
+                                       body: JSON.stringify({ sample: sampleName }) });
+    r = await resp.json();
+    if (r.error) throw new Error(r.error);
+  } catch (e) {
+    log("Classification failed: " + e.message, "#ff8a80");
+    $("sceneMsg").textContent = ""; $("waves").setAttribute("opacity", 0);
+    item.setAttribute("opacity", 0); busy = false; $("drop").disabled = false; return;
+  }
+  $("waves").setAttribute("opacity", 0);
+  drawWave(audio, r.clip_start_s);
+  const label = r.predicted, conf = r.confidence, bin = r.bin;
+  $("result").innerHTML = `<span style="color:${COLORS[label]}">${label.toUpperCase()}</span> <span style="font-size:18px;color:var(--muted)">${Math.round(conf * 100)}%</span>`;
+  $("decision").innerHTML = bin === "reject" && label !== "reject"
+    ? `Confidence below ${Math.round(status.conf_min * 100)}% → <b style="color:${COLORS.reject}">REJECT bin</b>`
+    : `→ <b style="color:${COLORS[bin]}">${bin.toUpperCase()} bin</b>`;
+  drawProbs(r.probs, label);
+  log(`${r.mode === "model" ? "AI" : "SCRIPTED"}: ${label.toUpperCase()} (${Math.round(conf * 100)}%) -> SORT ${bin}` +
+      (r.mode === "model" ? `   [${r.seconds}s on laptop]` : "   [no AI – label from folder name]"),
+      r.mode === "model" ? "#7ee787" : "#d2a8ff");
+  if (r.wokwi) log(r.wokwi.sent ? `Sent to Wokwi over MQTT: ${r.wokwi.line}`
+                                : `Wokwi bridge FAILED (${r.wokwi.error}) – type it in Wokwi instead: ${r.wokwi.line}`,
+                   r.wokwi.sent ? "#79c0ff" : "#ff8a80");
+  $("sceneMsg").textContent = `SORT ${bin}`;
+  await sleep(900);
+
+  // 3. firmware state machine: MOVE_CHUTE -> HOLD_DOORS_OPEN -> SETTLE_DOORS_CLOSED -> WAIT_CHUTE_HOME
+  setFsm("MOVE_CHUTE"); log(`SORT ${bin}: chute moving to ${CHUTE_DEG[bin]}° (GPIO ${PINS.chute.gpio}); doors stay closed`);
+  servos.C.target = CHUTE_DEG[bin];
+  await sleep(T.chuteSettle + Math.abs(CHUTE_DEG[bin] - 90) / SERVO_SPEED * 1000);
+
+  setFsm("HOLD_DOORS_OPEN"); log(`Acrylic doors open (GPIO ${PINS.boardL.gpio} → ${DOOR_CLOSED - DOOR_OPEN_OFFSET}°, GPIO ${PINS.boardR.gpio} → ${DOOR_CLOSED + DOOR_OPEN_OFFSET}°)`);
+  servos.L.target = DOOR_CLOSED - DOOR_OPEN_OFFSET; servos.R.target = DOOR_CLOSED + DOOR_OPEN_OFFSET;
+  $("sceneMsg").textContent = "";
+  const holdStart = performance.now();
+  await sleep(150);
+  await tween({ x: 300, y: 138 }, { x: 300, y: 250 }, 380);
+  await tween({ x: 300, y: 250 }, () => ({ ...chuteTip(), r: chuteVisual(servos.C.cur) * -1 }), 520, t => t);
+  await tween(() => ({ ...chuteTip() }), binSurface(bin), 420);
+  item.setAttribute("opacity", 0);
+  stats.drops++; if (bin === "reject") stats.rejects++; updateStats();
+  if ($("autoFill").checked) setLevel(bin, levels[bin] + (+$("fillStep").value || 0), true);
+  log(`Item landed in ${bin} bin (animation)`);
+  await sleep(Math.max(0, T.hold - (performance.now() - holdStart)));
+
+  setFsm("SETTLE_DOORS_CLOSED"); log("Acrylic doors closing");
+  servos.L.target = DOOR_CLOSED; servos.R.target = DOOR_CLOSED;
+  await sleep(T.closeSettle);
+
+  setFsm("WAIT_CHUTE_HOME"); log("Chute returning to plastic/center position (90°)");
+  servos.C.target = 90;
+  await sleep(T.homeSettle + Math.abs(CHUTE_DEG[bin] - 90) / SERVO_SPEED * 1000);
+
+  setFsm("IDLE"); log(`SORT complete: ${bin}`);
+  busy = false; $("drop").disabled = false;
+}
+
+// ---------------------------------------------------------------- startup
+async function init() {
+  $("lblBoardL").textContent = `${PINS.boardL.name} · GPIO ${PINS.boardL.gpio}`;
+  $("lblBoardR").textContent = `${PINS.boardR.name} · GPIO ${PINS.boardR.gpio}`;
+  $("lblChute").textContent = `${PINS.chute.name} · GPIO ${PINS.chute.gpio}`;
+  $("sLabelL").textContent = `${PINS.boardL.name} · GPIO ${PINS.boardL.gpio}`;
+  $("sLabelR").textContent = `${PINS.boardR.name} · GPIO ${PINS.boardR.gpio}`;
+  $("sLabelC").textContent = `${PINS.chute.name} · GPIO ${PINS.chute.gpio}`;
+  buildLevelControls(); drawBins(); updateStats();
+  requestAnimationFrame(tick);
+
+  try {
+    Object.assign(status, await (await fetch("/api/status")).json());
+  } catch (e) {
+    $("mode").innerHTML = `<b style="color:#ff8a80">Server not running.</b> Start it with <code>python sim_demo/sim_server.py</code>.`;
+    return;
+  }
+  const ai = status.mode === "model";
+  $("aiBadge").className = "badge " + (ai ? "b-ai" : "b-script");
+  $("aiBadge").textContent = ai ? "REAL MODEL ON LAPTOP" : "SCRIPTED – NO AI";
+  $("mode").innerHTML = ai
+    ? `Classifier: <b style="color:var(--ok)"><span id="modelName">${status.model}</span> + YAMNet</b>, running on this laptop.`
+    : `Classifier: <b style="color:#d2a8ff">SCRIPTED</b> – no AI is running; the label comes from the sample's folder. <br>(${status.reason})`;
+
+  const samples = await (await fetch("/api/samples")).json();
+  const sel = $("sample");
+  sel.innerHTML = samples.length ? "" : `<option value="">No WAVs – add files to sim_demo/samples/&lt;material&gt;/</option>`;
+  for (const s of samples) {
+    const o = document.createElement("option");
+    o.value = s.name; o.dataset.folder = s.folder_label; o.textContent = s.name; sel.appendChild(o);
+  }
+  $("drop").disabled = !samples.length; $("auto").disabled = !samples.length;
+  log(`Simulation ready. ${samples.length} WAV sample(s). Classifier mode: ${status.mode.toUpperCase()}.`);
+  if (status.wokwi) {
+    $("mode").insertAdjacentHTML("beforeend", `<br>Wokwi bridge: <b style="color:#79c0ff">ON</b> (MQTT topic <code>${status.topic}</code>)`);
+    log(`Wokwi bridge ON – each result is also sent to the Wokwi ESP32-S3 (topic ${status.topic})`, "#79c0ff");
+  }
+  if (ai) { loadCounts(); loadModels(); }
+  else $("teachPanel").style.display = "none";
+  sendLevels();
+  setInterval(sendLevels, 5000);   // like the firmware's LEVEL report every 5 s
+}
+
+$("drop").addEventListener("click", () => $("sample").value && dropItem($("sample").value));
+
+// ---------------------------------------------------------------- live microphone
+// Records from this laptop's microphone, waits for a loud impact, keeps ~1.4 s around
+// it and sends it to the same model as the WAV samples. NOTE: a laptop mic is not the
+// INMP441 the model was trained with, so accuracy can be lower than with recordings.
+function encodeWav(f32, sr) {
+  const buf = new ArrayBuffer(44 + f32.length * 2), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + f32.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, f32.length * 2, true);
+  for (let i = 0; i < f32.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, f32[i])) * 0x7fff, true);
+  return new Blob([buf], { type: "audio/wav" });
+}
+let micBusy = false;
+// Records from the laptop mic until a loud impact is heard, then returns ~1.4 s around it
+// (0.5 s before, 0.9 s after) as {clip, sr}, or null. Raw audio: no echo cancellation,
+// no noise suppression, no automatic gain - so the level is what the mic really heard.
+async function captureImpact(msg, onTrigger) {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    log("Microphone not available: " + e.message, "#ff8a80"); msg.textContent = "Allow microphone access and try again.";
+    return null;
+  }
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") await audioCtx.resume();
+  const sr = audioCtx.sampleRate, src = audioCtx.createMediaStreamSource(stream);
+  const proc = audioCtx.createScriptProcessor(2048, 1, 1);
+  const CAL = 0.5 * sr, AFTER = 0.9 * sr, MAX = 10 * sr;
+  const chunks = [], noise = [];
+  let n = 0, trig = -1;
+  const heard = await new Promise(res => {
+    proc.onaudioprocess = e => {
+      const d = new Float32Array(e.inputBuffer.getChannelData(0));
+      chunks.push(d);
+      let s = 0; for (const x of d) s += x * x;
+      const rms = Math.sqrt(s / d.length);
+      if (n < CAL) noise.push(rms);
+      else if (trig < 0) {
+        const floor = noise.reduce((a, b) => a + b, 0) / Math.max(1, noise.length);
+        if (rms > Math.max(0.02, floor * 6)) { trig = n; onTrigger && onTrigger(); }
+      }
+      n += d.length;
+      if ((trig >= 0 && n - trig >= AFTER) || n >= MAX) res(trig >= 0);
+    };
+    src.connect(proc); proc.connect(audioCtx.destination);
+  });
+  proc.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop());
+  if (!heard) return null;
+  const all = new Float32Array(n); let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  return { clip: all.slice(Math.max(0, trig - Math.round(0.5 * sr)), Math.min(n, trig + AFTER)), sr };
+}
+async function recordLiveDrop() {
+  if (busy || micBusy || teachBusy) return;
+  micBusy = true;
+  const btn = $("mic"), msg = $("micStatus");
+  btn.textContent = "● Recording… drop the item now"; btn.classList.add("rec");
+  msg.textContent = "Keep quiet for half a second, then drop the item close to the microphone.";
+  log("LIVE MIC: recording started", "#ffa657");
+  const got = await captureImpact(msg, () => { msg.textContent = "Impact heard – analysing…"; });
+  btn.innerHTML = "&#127908; Start recording (live mic)"; btn.classList.remove("rec"); micBusy = false;
+  if (!got) {
+    if (!msg.textContent.startsWith("Allow")) msg.textContent = "No impact heard in 10 s. Try again, closer to the microphone.";
+    log("LIVE MIC: no impact heard", "#ff8a80"); return;
+  }
+  const abuf = audioCtx.createBuffer(1, got.clip.length, got.sr); abuf.copyToChannel(got.clip, 0);
+  msg.textContent = "";
+  await dropItem(null, { audio: abuf, wav: encodeWav(got.clip, got.sr) });
+}
+
+// ---------------------------------------------------------------- teach the model
+const MATS = ["glass", "metal", "paper", "plastic"];
+let teachLabel = "glass", teachBusy = false, teachStop = false, trainCounts = {}, trainGood = 15, trainMin = 5;
+function drawMats() {
+  $("mats").innerHTML = MATS.map(m => {
+    const c = trainCounts[m] || 0;
+    return `<button data-m="${m}" class="${m === teachLabel ? "on" : ""}" style="color:${COLORS[m]}">${m}` +
+           `<small class="${c >= trainGood ? "done" : ""}">${c}/${trainGood}</small></button>`;
+  }).join("");
+  $("mats").querySelectorAll("button").forEach(b => b.onclick = () => { teachLabel = b.dataset.m; drawMats(); });
+}
+async function loadCounts() {
+  try {
+    const r = await (await fetch("/api/train_counts")).json();
+    trainCounts = r.counts; trainGood = r.good; trainMin = r.min; drawMats();
+  } catch (e) { /* server not running */ }
+}
+async function teachRecord() {
+  if (teachBusy) { teachStop = true; $("teachStatus").textContent = "Stopping after this drop…"; return; }
+  if (busy || micBusy) return;
+  teachBusy = true; teachStop = false;
+  const btn = $("teachRec"), msg = $("teachStatus");
+  btn.textContent = "■ Stop recording"; btn.classList.add("rec");
+  do {
+    const label = teachLabel;
+    msg.innerHTML = `Listening… drop a <b style="color:${COLORS[label]}">${label}</b> item now.`;
+    const got = await captureImpact(msg, () => { msg.textContent = "Impact heard – saving…"; });
+    if (!got) {
+      if (!msg.textContent.startsWith("Allow")) msg.textContent = "No impact heard in 10 s.";
+      if (msg.textContent.startsWith("Allow")) break;
+      continue;
+    }
+    try {
+      const r = await (await fetch("/api/train_sample?label=" + label,
+        { method: "POST", headers: { "Content-Type": "audio/wav" }, body: encodeWav(got.clip, got.sr) })).json();
+      if (r.error) { msg.textContent = r.error; break; }
+      trainCounts = r.counts; drawMats();
+      log(`TEACH: saved ${label} drop #${r.counts[label]} (${r.saved})`, COLORS[label]);
+      msg.innerHTML = `Saved <b style="color:${COLORS[label]}">${label}</b> drop #${r.counts[label]}.`;
+    } catch (e) { msg.textContent = "Could not save: " + e.message; break; }
+    if ($("teachLoop").checked && !teachStop) await sleep(700);   // let the item settle
+  } while ($("teachLoop").checked && !teachStop);
+  btn.innerHTML = "&#127908; Record"; btn.classList.remove("rec"); teachBusy = false;
+  if (teachStop) msg.textContent = "Stopped.";
+}
+async function teachUndo() {
+  const r = await (await fetch("/api/train_undo", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label: teachLabel }) })).json();
+  trainCounts = r.counts; drawMats();
+  $("teachStatus").textContent = r.removed ? `Removed the last ${teachLabel} drop.` : `No ${teachLabel} drops to remove.`;
+  if (r.removed) log(`TEACH: removed ${r.removed} (moved to training_live/_removed)`, "#ffa657");
+}
+const pct = v => v == null ? "–" : Math.round(v * 100) + "%";
+function showTrainResult(r) {
+  if (!r.ok) { $("trainResult").innerHTML = `<b style="color:#ff8a80">${r.error}</b>`; return; }
+  const rows = MATS.map(m => `<tr><td style="color:${COLORS[m]}">${m}</td><td>${pct(r.before.per_class[m])}</td>` +
+                              `<td><b>${pct(r.after.per_class[m])}</b></td></tr>`).join("");
+  $("trainResult").innerHTML =
+    `Tested on your own ${Object.values(r.your_drops).reduce((a, b) => a + b, 0)} drops, never on drops a model trained on:<br>` +
+    `<span class="big">${pct(r.before.accuracy)} → <span style="color:var(--ok)">${pct(r.after.accuracy)}</span></span>` +
+    `<table><tr><td></td><td>before</td><td>after</td></tr>${rows}</table>` +
+    `<div style="margin-top:4px">New model: <b>${r.file}</b> (${r.recipe_text}). It is now in use.` +
+    ` Old model: ${r.before.model}, still available below.</div>`;
+}
+async function retrain() {
+  if (teachBusy || busy) return;
+  const btn = $("retrain");
+  btn.disabled = true; btn.textContent = "Training… (up to a minute)";
+  $("trainResult").textContent = "Working out features for every clip, then training and testing. Please wait.";
+  log("TEACH: retraining started", "#ffa657");
+  let r;
+  try { r = await (await fetch("/api/retrain", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json(); }
+  catch (e) { r = { ok: false, error: e.message }; }
+  if (r.ok) {
+    await fetch("/api/use_model", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: r.file }) });
+    log(`TEACH: new model ${r.file}: accuracy on your drops ${pct(r.before.accuracy)} → ${pct(r.after.accuracy)}`, "#3fb950");
+    await loadModels();
+  } else log("TEACH: " + r.error, "#ff8a80");
+  showTrainResult(r);
+  btn.disabled = false; btn.textContent = "Retrain model";
+}
+async function loadModels() {
+  const list = await (await fetch("/api/models")).json();
+  const sel = $("modelSel");
+  sel.innerHTML = list.map(m => `<option value="${m.file}" ${m.active ? "selected" : ""}>${m.label}` +
+                              `${m.accuracy != null ? " · " + pct(m.accuracy) + " on your drops" : ""}</option>`).join("");
+  sel.disabled = !list.length;
+  const active = list.find(m => m.active);
+  if (active) $("modelName").textContent = active.file;
+}
+$("modelSel").addEventListener("change", async e => {
+  const r = await (await fetch("/api/use_model", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file: e.target.value }) })).json();
+  if (r.ok) { log(`Now using model ${r.model}`, "#79c0ff"); $("modelName").textContent = r.model; }
+  else log("Could not switch model: " + r.error, "#ff8a80");
+});
+$("teachRec").addEventListener("click", teachRecord);
+$("teachUndo").addEventListener("click", teachUndo);
+$("retrain").addEventListener("click", retrain);
+$("mic").addEventListener("click", recordLiveDrop);
+let autoRunning = false;
+$("auto").addEventListener("click", async () => {
+  if (autoRunning) { autoRunning = false; $("auto").textContent = "Auto demo"; return; }
+  autoRunning = true; $("auto").textContent = "Stop auto demo";
+  const names = [...$("sample").options].map(o => o.value).filter(Boolean);
+  for (let i = 0; autoRunning && names.length; i++) {
+    const n = names[i % names.length]; $("sample").value = n;
+    await dropItem(n); await sleep(1200);
+  }
+});
+init();
+</script>
+</body>
+</html>

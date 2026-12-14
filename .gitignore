@@ -1,1 +1,22 @@
-esp32_echobin/secrets.h
+# Wi-Fi and Telegram credentials: never commit
+secrets.h
+sim_demo/DASHBOARD_PASSWORD.txt
+
+# Hardware test sketches stay on this PC
+esp32_hardware_test/
+esp32_servo_test/
+esp32_wifi_mic_test/
+esp32_wifi_test/
+
+# Python cache
+__pycache__/
+
+# Files the demo makes when it runs
+sim_demo/SIMULATED_DATA*/
+sim_demo/live_recordings/
+sim_demo/training_live/
+sim_demo/training_cache/
+sim_demo/models/
+sim_demo/backup_before_*/
+sim_demo/*_log.txt
+sim_demo/*_err.txt

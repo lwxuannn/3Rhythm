@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""
+EchoBin SIMULATION server (for the recorded demo video).
+
+Runs on the laptop. Nothing here talks to the ESP32 and nothing in the
+production folders is changed.
+
+  * serves the browser animation (index.html) at http://127.0.0.1:8765
+  * classifies recorded WAV files from sim_demo/samples/ with model_v2.joblib
+    (same features as `echobin_host.py live`)
+  * writes SIMULATED_DATA/detections.csv and SIMULATED_DATA/bin_levels.csv in
+    the same format echobin_host.py writes, so the existing Streamlit
+    dashboard can show them (ECHOBIN_DATA_DIR=sim_demo/SIMULATED_DATA)
+  * bin fill levels come from sliders on the page, not from real sensors
+
+Run from the EchoBin folder:
+  python sim_demo/sim_server.py               # real model if installed
+  python sim_demo/sim_server.py --scripted    # no AI, label = sample folder
+  python sim_demo/sim_server.py --fresh       # start with empty demo data
+  python sim_demo/sim_server.py --telegram    # also send real Telegram alerts
+  python sim_demo/sim_server.py --wokwi       # also send each result to the Wokwi sketch
+                                              # (simulation/wokwi_echobin_mqtt) over public MQTT
+
+"Teach the model" (page panel 6): record labelled live-mic drops into
+sim_demo/training_live/<material>/, press Retrain, and a NEW model is saved in
+sim_demo/models/. model_v2.joblib is never changed. The model you pick on the
+page is remembered in sim_demo/models/active_model.txt.
+"""
+import argparse
+import csv
+import json
+import shutil
+import socket
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SAMPLES = HERE / "samples"
+DATA_DIR = HERE / "SIMULATED_DATA"
+DET_CSV = DATA_DIR / "detections.csv"
+LEV_CSV = DATA_DIR / "bin_levels.csv"
+LIVE_DIR = HERE / "live_recordings"     # real drops recorded with the laptop mic
+
+sys.path.insert(0, str(HERE))
+from sim_classifier import CONF_MIN, load_classifier, to_bin  # noqa: E402
+import sim_trainer  # noqa: E402
+
+ORIGINAL_MODEL = ROOT / "model_v2.joblib"
+ACTIVE_FILE = sim_trainer.MODELS_DIR / "active_model.txt"
+
+
+def model_path_for(name):
+    """Only model_v2.joblib or a file inside sim_demo/models/ may be loaded."""
+    if name == ORIGINAL_MODEL.name:
+        return ORIGINAL_MODEL
+    p = (sim_trainer.MODELS_DIR / name).resolve()
+    if p.parent == sim_trainer.MODELS_DIR.resolve() and p.suffix == ".joblib" and p.is_file():
+        return p
+    return None
+
+BINS = ["glass", "metal", "plastic", "paper", "reject"]   # left to right, as built
+FULL_ALERT_PERCENT = 80          # same as firmware
+FULL_ALERT_RESET_PERCENT = 75    # same as firmware: re-arm after emptying
+SIM_EMPTY_MM, SIM_FULL_MM = 300, 50   # pretend sensor distances, for the CSV only
+TS = "%Y-%m-%d %H:%M:%S"
+
+# Wokwi bridge (SIMULATION ONLY). Must match MQTT_TOPIC in the Wokwi sketch.
+MQTT_HOST, MQTT_PORT = "broker.hivemq.com", 1883
+MQTT_TOPIC = "echobin/sim-19ec5b/cmd"
+
+# The admin dashboard keeps only ONE level reading per bin per minute when it imports
+# bin_levels.csv (fine for the real 5-second firmware reports, but it hides demo drops
+# that happen seconds apart). So demo LEVEL readings go straight into the dashboard's
+# database, using the dashboard's own echobin_db module. FULL alerts still use the CSV.
+DB_PATH = DATA_DIR / "echobin.db"
+
+
+def write_level_to_db(stamp, bin_name, pct, mm):
+    try:
+        sys.path.insert(0, str(ROOT / "dashboard"))
+        import echobin_db                         # dashboard/echobin_db.py, unchanged
+        conn = echobin_db.connect(DB_PATH)
+        try:
+            with conn:
+                conn.execute("INSERT INTO bin_levels(ts, kind, bin, percent, distance_mm) "
+                             "VALUES(?,?,?,?,?)", (stamp, "LEVEL", bin_name, pct, mm))
+        finally:
+            conn.close()
+        return True
+    except Exception as exc:                      # dashboard missing: fall back to the CSV
+        print(f"[SIM] Could not write level to {DB_PATH.name} ({type(exc).__name__}: {exc}); using CSV")
+        return False
+
+
+def level_heartbeat():
+    """Like the firmware's periodic reports: re-send every known level once a minute,
+    so bins that did not change don't show as 'Sensor silent' on the dashboard."""
+    while True:
+        time.sleep(60)
+        with lock:
+            current = dict(state["last_pct"])
+        stamp = time.strftime(TS)
+        for b, pct in current.items():
+            mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
+            write_level_to_db(stamp, b, pct, mm)
+
+
+lock = threading.Lock()
+state = {"last_pct": {}, "classifier": None, "reason": "", "alert_armed": {b: True for b in BINS},
+         "telegram": False, "wokwi": False, "topic": MQTT_TOPIC, "mqtt_host": MQTT_HOST}
+
+
+# ------------------------------------------------------------ MQTT (stdlib)
+def _mqtt_str(text):
+    b = text.encode("utf-8")
+    return len(b).to_bytes(2, "big") + b
+
+
+def _mqtt_packet(kind, body):
+    n, length = len(body), b""
+    while True:                                   # MQTT "remaining length" varint
+        digit, n = n % 128, n // 128
+        length += bytes([digit | (0x80 if n else 0)])
+        if not n:
+            break
+    return bytes([kind]) + length + body
+
+
+def mqtt_publish(host, port, topic, payload, timeout=4.0):
+    """Publish one QoS 0 message with MQTT 3.1.1 and disconnect. No extra packages."""
+    client_id = f"echobin-sim-{int(time.time() * 1000) % 10**8}"
+    connect = _mqtt_str("MQTT") + bytes([4, 0x02, 0, 30]) + _mqtt_str(client_id)
+    with socket.create_connection((host, port), timeout=timeout) as s:
+        s.sendall(_mqtt_packet(0x10, connect))
+        ack = s.recv(4)
+        if len(ack) < 4 or ack[0] != 0x20 or ack[3] != 0:
+            raise ConnectionError(f"broker refused connection ({ack.hex()})")
+        s.sendall(_mqtt_packet(0x30, _mqtt_str(topic) + payload.encode("utf-8")))
+        s.sendall(b"\xe0\x00")                    # DISCONNECT
+
+
+def send_to_wokwi(result):
+    """Sends the same CLASSIFY line you would type into the Wokwi Serial Monitor."""
+    line = f"CLASSIFY {result['predicted']} {result['confidence']:.2f}"
+    if result["mode"] != "model":
+        line += " SCRIPTED"
+    last_exc = None
+    for attempt in range(3):                      # the public broker is sometimes slow to answer
+        try:
+            mqtt_publish(state["mqtt_host"], MQTT_PORT, state["topic"], line, timeout=10.0)
+            print(f"[SIM] -> Wokwi ({state['topic']}): {line}")
+            return {"sent": True, "line": line}
+        except OSError as exc:
+            last_exc = exc
+            print(f"[SIM] MQTT attempt {attempt + 1} failed: {exc}")
+            time.sleep(0.5)
+    print(f"[SIM] Could not reach MQTT broker {state['mqtt_host']}:{MQTT_PORT}: {last_exc}")
+    return {"sent": False, "line": line, "error": str(last_exc)}
+
+
+def append_row(path, header, row):
+    new = not path.exists()
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(header)
+        w.writerow(row)
+
+
+def list_samples():
+    out = []
+    for p in sorted(SAMPLES.rglob("*")):
+        if p.suffix.lower() == ".wav" and p.is_file():
+            rel = p.relative_to(SAMPLES).as_posix()
+            folder = p.parent.name if p.parent != SAMPLES else ""
+            out.append({"name": rel, "folder_label": folder})
+    return out
+
+
+def safe_sample(name):
+    p = (SAMPLES / name).resolve()
+    if SAMPLES.resolve() not in p.parents or not p.is_file() or p.suffix.lower() != ".wav":
+        return None
+    return p
+
+
+def telegram(bin_name, pct):
+    if not state["telegram"]:
+        print(f"[SIM] Telegram alert would be sent: {bin_name} {pct}% (start with --telegram to send)")
+        return
+    try:
+        sys.path.insert(0, str(ROOT))
+        from echobin_telegram import WorkerNotifier   # reuse, do not copy the token logic
+        notifier = WorkerNotifier.from_env()
+        if not notifier.enabled:
+            print("Telegram not configured; set ECHOBIN_TELEGRAM_BOT_TOKEN and "
+                  "ECHOBIN_TELEGRAM_CHAT_ID to enable phone alerts.")
+            return
+        notifier.send_text(f"EchoBin alert: the {bin_name} (SIMULATED) bin is {pct}% full.")
+    except Exception as exc:
+        print("Telegram alert failed:", type(exc).__name__)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, path, ctype):
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            return self._file(HERE / "index.html", "text/html; charset=utf-8")
+        if path == "/api/status":
+            clf = state["classifier"]
+            return self._json({"mode": clf.mode, "reason": state["reason"],
+                               "model": clf.model_path.name if clf.mode == "model" else None,
+                               "conf_min": CONF_MIN, "data_dir": str(DATA_DIR),
+                               "full_alert": FULL_ALERT_PERCENT,
+                               "telegram": state["telegram"],
+                               "wokwi": state["wokwi"], "topic": state["topic"]})
+        if path == "/api/samples":
+            return self._json(list_samples())
+        if path == "/api/train_counts":
+            return self._json({"counts": sim_trainer.counts(), "min": sim_trainer.MIN_PER_CLASS,
+                               "good": sim_trainer.GOOD_PER_CLASS})
+        if path == "/api/models":
+            clf = state["classifier"]
+            if clf.mode != "model":
+                return self._json([])
+            return self._json(sim_trainer.list_models(ORIGINAL_MODEL, clf.model_path))
+        if path.startswith("/samples/"):
+            from urllib.parse import unquote
+            p = safe_sample(unquote(path[len("/samples/"):]))
+            if p:
+                return self._file(p, "audio/wav")
+        self.send_error(404)
+
+    def _classify_and_reply(self, p, folder, sample_name, source):
+        t0 = time.time()
+        with lock:
+            try:
+                r = state["classifier"].classify(p, folder_label=folder)
+            except Exception as exc:
+                return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+            r["bin"] = to_bin(r["predicted"], r["confidence"])
+            r["mode"] = state["classifier"].mode
+            r["sample"] = sample_name
+            r["folder_label"] = folder
+            r["source"] = source
+            r["seconds"] = round(time.time() - t0, 2)
+            append_row(DET_CSV, ["time", "predicted", "confidence", "sent_to_bin"],
+                       [time.strftime(TS), r["predicted"], f"{r['confidence']:.3f}", r["bin"]])
+        print(f"[SIM] {r['sample']}: {r['predicted'].upper()} ({r['confidence']:.0%}) "
+              f"-> bin {r['bin']}  [{r['mode']}, {source}]")
+        if state["wokwi"]:
+            r["wokwi"] = send_to_wokwi(r)
+        return self._json(r)
+
+    def do_POST(self):
+        # Live microphone drop: the browser sends a short WAV of a real impact.
+        if self.path == "/api/classify_live":
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if n <= 44 or n > 10_000_000:
+                return self._json({"error": "empty or too large recording"}, 400)
+            LIVE_DIR.mkdir(exist_ok=True)
+            p = LIVE_DIR / f"live_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+            p.write_bytes(self.rfile.read(n))
+            return self._classify_and_reply(p, "", f"live/{p.name}", "live mic")
+
+        # Teach mode: a labelled live-mic drop, saved for retraining (not classified)
+        if self.path.startswith("/api/train_sample"):
+            from urllib.parse import parse_qs, urlparse
+            label = parse_qs(urlparse(self.path).query).get("label", [""])[0]
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if label not in sim_trainer.MATERIALS:
+                return self._json({"error": "unknown material"}, 400)
+            if n <= 44 or n > 10_000_000:
+                return self._json({"error": "empty or too large recording"}, 400)
+            d = sim_trainer.LIVE_TRAIN_DIR / label
+            d.mkdir(parents=True, exist_ok=True)
+            p = d / f"{label}_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}.wav"
+            p.write_bytes(self.rfile.read(n))
+            print(f"[TEACH] saved {label}/{p.name}")
+            return self._json({"saved": f"{label}/{p.name}", "counts": sim_trainer.counts()})
+
+        try:
+            body = self._body()
+        except ValueError:
+            return self._json({"error": "bad json"}, 400)
+
+        if self.path == "/api/train_undo":
+            # Moves the newest drop of that material to training_live/_removed (not deleted)
+            label = body.get("label", "")
+            if label not in sim_trainer.MATERIALS:
+                return self._json({"error": "unknown material"}, 400)
+            files = sorted((sim_trainer.LIVE_TRAIN_DIR / label).glob("*.wav"))
+            if not files:
+                return self._json({"removed": None, "counts": sim_trainer.counts()})
+            bin_dir = sim_trainer.LIVE_TRAIN_DIR / "_removed"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(files[-1]), str(bin_dir / files[-1].name))
+            print(f"[TEACH] removed {label}/{files[-1].name} (moved to training_live/_removed)")
+            return self._json({"removed": f"{label}/{files[-1].name}", "counts": sim_trainer.counts()})
+
+        if self.path == "/api/retrain":
+            clf = state["classifier"]
+            if clf.mode != "model":
+                return self._json({"ok": False, "error": "Retraining needs the real model mode "
+                                   "(YAMNet). The server is in SCRIPTED mode."})
+            with lock:
+                try:
+                    r = sim_trainer.retrain(clf, progress=lambda m: print("[TEACH]", m))
+                except Exception as exc:
+                    import traceback
+                    traceback.print_exc()
+                    return self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            return self._json(r)
+
+        if self.path == "/api/use_model":
+            clf = state["classifier"]
+            p = model_path_for(body.get("file", ""))
+            if clf.mode != "model" or not p:
+                return self._json({"ok": False, "error": "unknown model"}, 400)
+            with lock:
+                try:
+                    clf.load_model(p)
+                except Exception as exc:
+                    return self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+                state["reason"] = f"{p.name} + YAMNet loaded"
+                sim_trainer.MODELS_DIR.mkdir(exist_ok=True)
+                ACTIVE_FILE.write_text(p.name)
+            print(f"[SIM] Now using model {p.name}")
+            return self._json({"ok": True, "model": p.name})
+
+        if self.path == "/api/classify":
+            p = safe_sample(body.get("sample", ""))
+            if not p:
+                return self._json({"error": "unknown sample"}, 400)
+            folder = p.parent.name if p.parent != SAMPLES else ""
+            return self._classify_and_reply(p, folder, p.relative_to(SAMPLES).as_posix(), "recorded WAV")
+
+        if self.path == "/api/levels":
+            levels = body.get("levels", {})
+            alerts = []
+            stamp = time.strftime(TS)
+            with lock:
+                for b in BINS:
+                    if b not in levels:
+                        continue
+                    pct = max(0, min(100, int(round(float(levels[b])))))
+                    mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
+                    hdr = ["time", "type", "bin", "percent", "distance_mm"]
+                    if state["last_pct"].get(b) != pct:          # only bins that changed
+                        state["last_pct"][b] = pct
+                        if not write_level_to_db(stamp, b, pct, mm):
+                            append_row(LEV_CSV, hdr, [stamp, "LEVEL", b, pct, mm])
+                    if pct >= FULL_ALERT_PERCENT and state["alert_armed"][b]:
+                        state["alert_armed"][b] = False
+                        append_row(LEV_CSV, hdr, [stamp, "FULL", b, pct, mm])
+                        alerts.append({"bin": b, "percent": pct})
+                        print(f"[SIM] FULL ALERT: {b} bin {pct}% (simulated level)")
+                        telegram(b, pct)
+                    elif pct <= FULL_ALERT_RESET_PERCENT:
+                        state["alert_armed"][b] = True
+            return self._json({"alerts": alerts})
+
+        self.send_error(404)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="EchoBin simulation server")
+    ap.add_argument("--model", default=None,
+                    help="model file (default: the one picked on the page, else model_v2.joblib)")
+    ap.add_argument("--scripted", action="store_true", help="no AI: label = sample folder name")
+    ap.add_argument("--fresh", action="store_true",
+                    help="move old SIMULATED_DATA aside and start empty")
+    ap.add_argument("--telegram", action="store_true",
+                    help="send real Telegram alerts (needs the ECHOBIN_TELEGRAM_* variables)")
+    ap.add_argument("--wokwi", action="store_true",
+                    help="send each result to the Wokwi sketch over public MQTT")
+    ap.add_argument("--topic", default=MQTT_TOPIC, help="MQTT topic (must match the sketch)")
+    ap.add_argument("--mqtt-host", default=MQTT_HOST)
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+
+    if args.fresh and DATA_DIR.exists():
+        backup = HERE / f"SIMULATED_DATA_old_{time.strftime('%Y%m%d_%H%M%S')}"
+        shutil.move(str(DATA_DIR), str(backup))
+        print("Old demo data moved to", backup)
+    DATA_DIR.mkdir(exist_ok=True)
+    SAMPLES.mkdir(exist_ok=True)
+
+    model = args.model
+    if model is None:
+        model = ORIGINAL_MODEL
+        if ACTIVE_FILE.exists():
+            picked = model_path_for(ACTIVE_FILE.read_text().strip())
+            if picked:
+                model = picked
+    state["classifier"], state["reason"] = load_classifier(model, args.scripted)
+    state["telegram"] = args.telegram
+    state["wokwi"], state["topic"], state["mqtt_host"] = args.wokwi, args.topic, args.mqtt_host
+    if args.wokwi:
+        print(f"Wokwi bridge ON: results go to {args.mqtt_host}:{MQTT_PORT} topic {args.topic}")
+        try:
+            mqtt_publish(args.mqtt_host, MQTT_PORT, args.topic, "PING")
+            print("MQTT broker reachable.")
+        except OSError as exc:
+            print(f"WARNING: MQTT broker not reachable ({exc}). Check internet; "
+                  "some school/office networks block port 1883.")
+    n = len(list_samples())
+    print(f"Mode: {state['classifier'].mode.upper()} ({state['reason']})")
+    print(f"WAV samples found: {n}  (put them in {SAMPLES}/<glass|metal|paper|plastic>/)")
+    print(f"Simulated data folder for the dashboard: {DATA_DIR}")
+
+    url = f"http://127.0.0.1:{args.port}"
+    threading.Thread(target=level_heartbeat, daemon=True).start()
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"\nOpen {url}   (Ctrl+C to stop)")
+    if not args.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()

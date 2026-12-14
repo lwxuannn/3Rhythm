@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "author": "EchoBin (simulation)",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-servo", "id": "top", "top": -160, "left": 200, "attrs": { "horn": "double", "hornColor": "#1e88e5" } },
+    { "type": "wokwi-servo", "id": "middle", "top": -30, "left": 200, "attrs": { "horn": "double", "hornColor": "#43a047" } },
+    { "type": "wokwi-servo", "id": "chute", "top": 100, "left": 200, "attrs": { "horn": "single", "hornColor": "#e53935" } }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "esp:15", "top:PWM", "blue", [] ],
+    [ "esp:16", "middle:PWM", "green", [] ],
+    [ "esp:17", "chute:PWM", "red", [] ],
+    [ "esp:5V", "top:V+", "orange", [] ],
+    [ "esp:5V", "middle:V+", "orange", [] ],
+    [ "esp:5V", "chute:V+", "orange", [] ],
+    [ "esp:GND.1", "top:GND", "black", [] ],
+    [ "esp:GND.1", "middle:GND", "black", [] ],
+    [ "esp:GND.1", "chute:GND", "black", [] ]
+  ],
+  "dependencies": {}
+}
