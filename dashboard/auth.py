@@ -1,13 +1,16 @@
-"""Admin sign-in, shared by the Dashboard and Bin alerts pages."""
+"""Admin sign-in, shared by every admin page."""
 import hmac
 import os
 import time
 
 import streamlit as st
 
-import theme
-
 DEFAULT_PASSWORD = "demo"   # used when ECHOBIN_ADMIN_PASSWORD is not set
+
+HOME_PAGE = "app_pages/Home.py"
+LOGIN_PAGE = "app_pages/Login.py"
+DASHBOARD_PAGE = "app_pages/Dashboard.py"
+ALERTS_PAGE = "app_pages/Alerts.py"
 
 
 def _password():
@@ -17,30 +20,36 @@ def _password():
     return (password, False) if password else (DEFAULT_PASSWORD, True)
 
 
-def require_login(title, subtitle):
-    """Shows the sign-in card and stops the page until the admin has signed in."""
-    if st.session_state.get("signed_in"):
-        return
+def default_password_hint():
+    """The demo password while no own password is set, otherwise None."""
     password, using_default = _password()
-    theme.hero(title, subtitle, theme.status_pills())
-    with st.container(key="login_card"):
-        art, form = st.columns([1.1, 1], gap="large", vertical_alignment="center")
-        art.markdown(theme.login_art(), unsafe_allow_html=True)
-        with form:
-            st.markdown('<h3 id="admin-sign-in">🔐 Admin sign-in</h3>', unsafe_allow_html=True)
-            st.caption("Sign in to see live sorting results, bin levels and alerts from the "
-                       "3Rhythm Simulator.")
-            with st.form("login"):
-                entered = st.text_input("Admin password", type="password",
-                                        placeholder="Enter the admin password")
-                go = st.form_submit_button("Sign in", use_container_width=True)
-            note = (f"Demo password: <b>{DEFAULT_PASSWORD}</b>" if using_default
-                    else "For the 3Rhythm team only.")
-            st.markdown(f'<div class="eb-login-note">{note}</div>', unsafe_allow_html=True)
-            if go:
-                if hmac.compare_digest(entered.strip().encode(), password.encode()):
-                    st.session_state["signed_in"] = True
-                    st.rerun()
-                time.sleep(1)                       # slow down password guessing
-                st.error("Wrong password.")
-    st.stop()
+    return password if using_default else None
+
+
+def signed_in():
+    return bool(st.session_state.get("signed_in"))
+
+
+def require_login(page):
+    """First line of every admin page. Visitors who are not signed in go to the sign-in
+    page, and come back to `page` afterwards."""
+    if not signed_in():
+        st.session_state["after_login"] = page
+        st.switch_page(LOGIN_PAGE)
+        st.stop()
+
+
+def try_sign_in(entered):
+    password, _ = _password()
+    if hmac.compare_digest(entered.strip().encode(), password.encode()):
+        st.session_state["signed_in"] = True
+        return True
+    time.sleep(1)                                   # slow down password guessing
+    return False
+
+
+def sign_out():
+    """Ends the admin session and goes back to the public homepage."""
+    st.session_state["signed_in"] = False
+    st.session_state.pop("after_login", None)
+    st.switch_page(HOME_PAGE)

@@ -10,7 +10,7 @@ def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=Fal
     """Render a dashboard series or table as an interactive ECharts chart."""
     C = theme.colors()
     frame = data.to_frame() if isinstance(data, pd.Series) else data
-    palette = colors or theme.series_colors()
+    palette = colors or [C["accent"]]
     show_legend = len(frame.columns) > 1
 
     if isinstance(frame.index, pd.DatetimeIndex):
@@ -30,15 +30,16 @@ def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=Fal
         }
         if kind == "bar":
             trace["barMaxWidth"] = 34
-            trace["itemStyle"] = {"borderRadius": [4, 4, 0, 0], "borderColor": C["surface"],
+            trace["itemStyle"] = {"borderRadius": 2 if stacked else [4, 4, 0, 0],
+                                  "borderColor": C["surface"],
                                   "borderWidth": 1}
             if stacked:
                 trace["stack"] = "drops"
         else:
-            trace["smooth"] = 0.25
-            trace["showSymbol"] = len(frame) <= 2 or int(values.count()) <= 2
+            trace["connectNulls"] = True
+            trace["showSymbol"] = len(frame) <= 2 or bool(values.isna().any())
             trace["symbolSize"] = 8
-            trace["lineStyle"] = {"width": 2.5}
+            trace["lineStyle"] = {"width": 2}
             if area:
                 color = palette[i % len(palette)]
                 trace["areaStyle"] = {"color": {
@@ -57,7 +58,6 @@ def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=Fal
             "backgroundColor": C["surface"],
             "borderColor": C["border"],
             "textStyle": {"fontFamily": theme.FONT, "color": C["text"]},
-            "valueFormatter": None,
         },
         "legend": {"show": show_legend, "type": "scroll", "top": 0, "icon": "roundRect",
                    "itemWidth": 12, "itemHeight": 12, "textStyle": {"color": C["text"]}},
@@ -67,7 +67,7 @@ def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=Fal
             "type": "category",
             "data": labels,
             "boundaryGap": kind == "bar",
-            "axisLabel": {"hideOverlap": True, "color": C["muted"]},
+            "axisLabel": {"hideOverlap": True, "color": C["muted"], "alignMaxLabel": "right"},
             "axisTick": {"show": False},
             "axisLine": {"lineStyle": {"color": C["border"]}},
         },
@@ -79,35 +79,8 @@ def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=Fal
         },
         "series": series,
     }
-    del options["tooltip"]["valueFormatter"]
     if percent:
         options["yAxis"]["max"] = 100
     elif kind == "bar":
         options["yAxis"]["minInterval"] = 1
     st_echarts(options=options, height=f"{height}px", key=f"{key}-{C['name']}")
-
-
-def bins_chart(counts, key):
-    """Items per bin: one bar per bin, each in its bin's own colour."""
-    C = theme.colors()
-    bc = theme.bin_colors()
-    data = [{"value": int(v), "itemStyle": {"color": bc.get(k, C["accent"]),
-                                            "borderRadius": [4, 4, 0, 0]}}
-            for k, v in counts.items()]
-    options = {
-        "backgroundColor": "transparent",
-        "textStyle": {"fontFamily": theme.FONT, "color": C["text"]},
-        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"},
-                    "backgroundColor": C["surface"], "borderColor": C["border"],
-                    "textStyle": {"color": C["text"]}},
-        "grid": {"top": 24, "left": 8, "right": 14, "bottom": 8, "containLabel": True},
-        "xAxis": {"type": "category", "data": [k.title() for k in counts.index],
-                  "axisTick": {"show": False}, "axisLabel": {"color": C["muted"]},
-                  "axisLine": {"lineStyle": {"color": C["border"]}}},
-        "yAxis": {"type": "value", "minInterval": 1, "axisLabel": {"color": C["muted"]},
-                  "splitLine": {"lineStyle": {"color": C["grid"], "type": "dashed"}}},
-        "series": [{"name": "Items", "type": "bar", "barMaxWidth": 46, "data": data,
-                    "label": {"show": True, "position": "top", "color": C["text"],
-                              "fontWeight": 600}}],
-    }
-    st_echarts(options=options, height="280px", key=f"{key}-{C['name']}")

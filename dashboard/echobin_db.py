@@ -176,8 +176,12 @@ def since(hours):
     return (datetime.now() - timedelta(hours=hours)).strftime(TS_FORMAT)
 
 
-def _where(start, column="ts"):
-    return (f"WHERE {column} >= ?", (start,)) if start else ("", ())
+def _where(start, end=None):
+    """Rows from start (inclusive) up to end (exclusive); None means no limit."""
+    parts = [(sql, value) for sql, value in (("ts >= ?", start), ("ts < ?", end)) if value]
+    if not parts:
+        return "", ()
+    return "WHERE " + " AND ".join(p[0] for p in parts), tuple(p[1] for p in parts)
 
 
 def detections(conn, start=None):
@@ -198,17 +202,18 @@ def levels(conn, start=None):
     return df
 
 
-def summary(conn, start=None):
+def summary(conn, start=None, end=None):
     """Headline numbers. Rates are None when there is nothing to divide by."""
-    where, params = _where(start)
+    where, params = _where(start, end)
     total, sorted_n, rejected, avg_conf = conn.execute(
         "SELECT COUNT(*), COALESCE(SUM(sent_to_bin != 'reject'), 0), "
         f"COALESCE(SUM(sent_to_bin = 'reject'), 0), AVG(confidence) FROM detections {where}",
         params).fetchone()
-    reviewed, bin_correct, guess_correct = conn.execute(
+    reviewed, bin_correct, guess_correct, reviewed_sorted = conn.execute(
         "SELECT COUNT(true_label), COALESCE(SUM(true_label = sent_to_bin), 0), "
-        f"COALESCE(SUM(true_label = predicted), 0) FROM detections {where}",
-        params).fetchone()
+        "COALESCE(SUM(true_label = predicted), 0), "
+        "COALESCE(SUM(true_label IS NOT NULL AND sent_to_bin != 'reject'), 0) "
+        f"FROM detections {where}", params).fetchone()
 
     def rate(n, d):
         return n / d if d else None
@@ -220,18 +225,41 @@ def summary(conn, start=None):
         "reviewed": reviewed,
         "verified_rate": rate(bin_correct, reviewed),     # item went to the right bin
         "guess_rate": rate(guess_correct, reviewed),      # model's top guess was right
+        "reviewed_sorted": reviewed_sorted,
+        # of the checked items in a material bin, the share that belonged there
+        "sorted_correct_rate": rate(bin_correct, reviewed_sorted),
     }
 
 
 def timeline(conn, start=None, bucket="60min"):
     """Sorted vs rejected drops per time bucket (index = bucket start)."""
+    wide = material_timeline(conn, start, bucket)
+    if wide.empty:
+        return pd.DataFrame(columns=["Sorted", "Rejected"])
+    return pd.DataFrame({"Sorted": wide.drop(columns="reject").sum(axis=1),
+                         "Rejected": wide["reject"]})
+
+
+def material_timeline(conn, start=None, bucket="60min"):
+    """Drops per time bucket, one column per bin the item was sent to. Quiet buckets in
+    between are zero, so they do not disappear from the time axis."""
     df = detections(conn, start)
     if df.empty:
-        return pd.DataFrame(columns=["Sorted", "Rejected"])
-    df["bucket"] = df["ts"].dt.floor(bucket)
-    df["Rejected"] = (df["sent_to_bin"] == "reject").astype(int)
-    df["Sorted"] = 1 - df["Rejected"]
-    return df.groupby("bucket")[["Sorted", "Rejected"]].sum()
+        return pd.DataFrame(columns=BIN_ORDER)
+    wide = pd.crosstab(df["ts"].dt.floor(bucket), df["sent_to_bin"])
+    cols = BIN_ORDER + [b for b in wide.columns if b not in BIN_ORDER]
+    wide = wide.reindex(columns=cols, fill_value=0)
+    wide.index.name, wide.columns.name = "bucket", None
+    return wide.asfreq(bucket, fill_value=0)
+
+
+def verified_timeline(conn, start=None, bucket="60min"):
+    """Share of reviewed drops that went to the right bin, per time bucket (0..1).
+    Only buckets with at least one reviewed drop are included."""
+    df = detections(conn, start).dropna(subset=["true_label"])
+    if df.empty:
+        return pd.Series(dtype="float64")
+    return (df["true_label"] == df["sent_to_bin"]).groupby(df["ts"].dt.floor(bucket)).mean()
 
 
 def counts_by_bin(conn, start=None):
@@ -281,14 +309,44 @@ def full_alerts(conn, limit=20):
         conn, params=(limit,))
 
 
+def last_events(conn):
+    """Times of the newest drop, the newest drop sorted into a material bin and the newest
+    bin reading (None when there is none)."""
+    det, ok = conn.execute(
+        "SELECT MAX(ts), MAX(CASE WHEN sent_to_bin != 'reject' THEN ts END) FROM detections"
+    ).fetchone()
+    level = conn.execute("SELECT MAX(ts) FROM bin_levels").fetchone()[0]
+    return {"detection": det, "sorted": ok, "level": level}
+
+
 # ------------------------------------------------------------------- review
-def recent_ids(conn, limit=50):
+REVIEW_FILTERS = {                     # the review table's "Show" menu
+    "All items": "1 = 1",
+    "Not reviewed yet": "true_label IS NULL",
+    "Rejected items": "sent_to_bin = 'reject'",
+    "Corrected items": "true_label IS NOT NULL AND true_label != predicted",
+}
+
+
+def recent_ids(conn, limit=50, show="All items"):
     return [r[0] for r in conn.execute(
-        "SELECT id FROM detections ORDER BY id DESC LIMIT ?", (limit,))]
+        f"SELECT id FROM detections WHERE {REVIEW_FILTERS[show]} ORDER BY id DESC LIMIT ?",
+        (limit,))]
+
+
+def next_to_review(conn, skip=()):
+    """Newest drop without a true label, as a dict, or None."""
+    marks = ",".join("?" * len(skip))
+    row = conn.execute(
+        "SELECT id, ts, predicted, confidence, sent_to_bin FROM detections "
+        f"WHERE true_label IS NULL AND id NOT IN ({marks}) ORDER BY id DESC LIMIT 1",
+        tuple(skip)).fetchone()
+    return dict(zip(("id", "ts", "predicted", "confidence", "sent_to_bin"), row)) if row else None
 
 
 def detections_by_ids(conn, ids):
-    """Rows for the given ids, in the order given."""
+    """Rows for the given ids, in the order given. Ids that no longer exist are left out
+    (the website's database starts over when the simulator restarts)."""
     if not ids:
         return pd.DataFrame(columns=["id", "ts", "predicted", "confidence",
                                      "sent_to_bin", "true_label"])
@@ -296,7 +354,8 @@ def detections_by_ids(conn, ids):
     df = pd.read_sql_query(
         "SELECT id, ts, predicted, confidence, sent_to_bin, true_label "
         f"FROM detections WHERE id IN ({marks})", conn, params=list(ids))
-    return df.set_index("id").loc[list(ids)].reset_index()
+    known = set(df["id"])
+    return df.set_index("id").loc[[i for i in ids if i in known]].reset_index()
 
 
 def save_reviews(conn, changes):
@@ -328,3 +387,11 @@ def confusion(conn, start=None):
     table.index.name = "True material"
     table.columns.name = "Sent to bin"
     return table
+
+
+def accuracy_by_material(table):
+    """From the confusion() table: per true material, how many were checked and how many
+    of those reached the right bin."""
+    rows = [(m, int(table.loc[m].sum()), int(table.loc[m, m])) for m in MATERIALS]
+    df = pd.DataFrame(rows, columns=["material", "reviewed", "correct"])
+    return df[df["reviewed"] > 0].assign(rate=lambda d: d["correct"] / d["reviewed"])

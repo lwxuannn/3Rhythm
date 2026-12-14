@@ -1,8 +1,8 @@
 """
 3Rhythm Dashboard website (Streamlit Community Cloud).
 
-Shows live data from the 3Rhythm Simulator (sim_demo/sim_server.py) and runs the normal
-dashboard pages on top of it: "Dashboard" (app.py) and "Bin alerts" (pages/Alerts.py).
+Runs the same pages as app.py (homepage, sign-in, Dashboard, Bin alerts; see router.py)
+with live data from the 3Rhythm Simulator (sim_demo/sim_server.py).
 It never shows made-up data: if the simulator is asleep it says so, keeps the last data it
 received and tries again on the next refresh.
 
@@ -26,6 +26,7 @@ import streamlit as st
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import router  # noqa: E402
 import sim_link  # noqa: E402
 
 # Every time on the pages is Malaysia time, also when the server runs in UTC
@@ -39,13 +40,17 @@ SIM_URL = os.environ.get("ECHOBIN_SIM_URL", "https://echobin.onrender.com").stri
 SIM_DIR = Path(tempfile.gettempdir()) / "echobin_simulator"
 
 os.environ["ECHOBIN_DATA_DIR"] = str(SIM_DIR)
-status = sim_link.sync(SIM_URL, SIM_DIR)
-status["kind"] = "simulation"
-st.session_state["data_source"] = status
 
-# Clear page names in the sidebar (instead of the file names "cloud app" and "Alerts").
-page = st.navigation([
-    st.Page(str(HERE / "app.py"), title="Dashboard", icon="📊", default=True),
-    st.Page(str(HERE / "pages" / "Alerts.py"), title="Bin alerts", icon="🔔"),
-])
-page.run()
+
+def fetch_simulator_data():
+    """Only runs for signed-in admins, so the homepage never waits for the simulator."""
+    if "data_source" in st.session_state:
+        status = sim_link.sync(SIM_URL, SIM_DIR)
+    else:
+        with st.spinner("Connecting to the simulator..."):
+            status = sim_link.sync(SIM_URL, SIM_DIR)
+    status["kind"] = "simulation"
+    st.session_state["data_source"] = status
+
+
+router.run(before_admin_page=fetch_simulator_data)

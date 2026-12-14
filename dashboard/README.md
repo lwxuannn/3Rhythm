@@ -9,15 +9,22 @@ For the admin only (not for users). Shows how well the sorter is doing and how f
 
 | Where | What |
 |---|---|
-| Overview | Total drops, **success rate**, **reject rate**, verified accuracy, drops over time, where items went, model confidence |
-| Bin fullness | Current % per bin (glass, metal, plastic, paper, reject), history, full-bin alerts |
-| Review & export | Tell the dashboard what recent items really were, then download everything as CSV |
+| Homepage | Public. What the project does and the Admin Login button |
+| Sign in | Admin password |
+| Dashboard: Overview | Items detected, sorted and rejected, verified accuracy, activity over time, material distribution, model confidence |
+| Dashboard: Bins | Current % per bin (glass, metal, plastic, paper, reject), status, last update, history, full-bin alerts |
+| Dashboard: Review | Say what items really were (one at a time or in a table), verified accuracy per material, CSV export |
+| Dashboard: Impact | Items processed, an estimate of correctly recovered items, materials and performance over time |
+| Dashboard: System | Simulator or recorder link, ESP32, last sound, bin sensors, and what needs attention |
+| Bin alerts | Telegram alerts, reminders, worker responses and how fast bins were emptied |
 
 ### What the numbers mean
 
 - **Success rate** = drops sorted into a material bin / all drops. It is *not* accuracy, because the system cannot know what an item really was.
 - **Reject rate** = drops sent to the reject bin (model confidence below `CONF_MIN`, default 40%) / all drops.
 - **Verified accuracy** = among drops the admin reviewed, the share that ended up in the correct bin. This is the honest accuracy number, but it only exists after someone reviews some drops.
+- **Recovered in the right bin (estimate)** = items in material bins x the share of checked items that belonged there. It needs at least 10 checked items from material bins. Weight and CO2 are not shown because nothing is weighed.
+- **ESP32 status** is worked out from the last bin reading or sound that arrived (within 3 minutes), because the ESP32 sends no separate "I am alive" message. With the simulator it says "Simulated".
 
 ## Run it
 
@@ -36,7 +43,7 @@ Run the website version on your laptop with the 3Rhythm Simulator (next section)
 
 ## Website version (`cloud_app.py`): live data from the 3Rhythm Simulator
 
-`cloud_app.py` is the entry file for Streamlit Community Cloud. It shows two pages in the sidebar: **Dashboard** (`app.py`) and **Bin alerts** (`pages/Alerts.py`).
+`cloud_app.py` is the entry file for Streamlit Community Cloud. It shows the same pages as `app.py`. Only signed-in admin pages contact the simulator, so the homepage opens at once.
 
 | Setting (app secret or environment variable) | Default | What it does |
 |---|---|---|
@@ -60,9 +67,20 @@ python -m streamlit run dashboard/cloud_app.py      # password: demo
 
 The public website cannot reach `127.0.0.1` on your laptop, so the website uses the online simulator and a laptop dashboard uses the laptop simulator.
 
-## Look and feel
+## Files
 
-`theme.py` holds the light and dark colours, fonts, cards, the profile box and the sun/moon switch (top right of every page, remembered between pages); `charts.py` holds the charts; `auth.py` the sign-in card; `sim_link.py` the link to the simulator.
+| File | What it does |
+|---|---|
+| `app.py`, `cloud_app.py` | Start files: laptop and website |
+| `router.py` | Pages, menu and page addresses |
+| `app_pages/` | One file per page: Home, Login, Dashboard, Alerts |
+| `views/` | The tabs of the Dashboard page |
+| `theme.py`, `style.css` | Light and dark colours, logo, page header, sun/moon switch; all style rules |
+| `ui.py`, `charts.py` | Shared tiles, rows and charts |
+| `auth.py` | Password check and log out |
+| `telemetry.py` | System status |
+| `echobin_db.py`, `alert_stats.py`, `sim_link.py` | Database, alert log, simulator link |
+| `tests/` | `python -m unittest discover dashboard/tests` |
 
 ## Database
 

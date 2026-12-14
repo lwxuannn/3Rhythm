@@ -95,7 +95,7 @@ The bot also writes every message it sends to `telegram_alerts.csv` (time, kind,
 
 ## Alerts page on the dashboard
 
-Put `dashboard/alert_stats.py` and `dashboard/pages/Alerts.py` in the repo (same folders). Start the dashboard as usual, sign in on the main page, then open **Alerts** in the sidebar. It shows how many alerts were sent, which bins are still waiting, who responded, and the average minutes from "full" to "emptied". Run the dashboard from the same folder where `telegram_alerts.csv` is written (or set `ECHOBIN_DATA_DIR`).
+Put `dashboard/alert_stats.py` and `dashboard/app_pages/Alerts.py` in the repo (same folders). Start the dashboard as usual, sign in on the main page, then open **Bin alerts** in the sidebar. It shows how many alerts were sent, which bins are still waiting, who responded, and the average minutes from "full" to "emptied". Run the dashboard from the same folder where `telegram_alerts.csv` is written (or set `ECHOBIN_DATA_DIR`).
 
 ## Something went wrong?
 
