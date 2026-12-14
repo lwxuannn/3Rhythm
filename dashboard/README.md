@@ -2,6 +2,8 @@
 
 For the admin only (not for users). Shows how well the sorter is doing and how full each bin is.
 
+> **Live dashboard (demo data):** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/
+
 ## What it shows
 
 | Where | What |
