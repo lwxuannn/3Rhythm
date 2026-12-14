@@ -124,6 +124,8 @@ def _import(conn, source, csv_path, validate, insert_sql, keep=None):
         batch.append(record)
         done = i + 1
 
+    if state and state[1] == fingerprint and done == state[0]:
+        return 0                                    # nothing new: leave the file untouched
     if keep is not None:
         batch = [r for r in batch if keep(r)]
     with conn:                                      # one transaction
@@ -328,10 +330,11 @@ REVIEW_FILTERS = {                     # the review table's "Show" menu
 }
 
 
-def recent_ids(conn, limit=50, show="All items"):
+def recent_ids(conn, limit=50, show="All items", guess=None):
+    """Newest item ids for one REVIEW_FILTERS entry, optionally for one model guess only."""
     return [r[0] for r in conn.execute(
-        f"SELECT id FROM detections WHERE {REVIEW_FILTERS[show]} ORDER BY id DESC LIMIT ?",
-        (limit,))]
+        f"SELECT id FROM detections WHERE {REVIEW_FILTERS[show]} "
+        "AND (? IS NULL OR predicted = ?) ORDER BY id DESC LIMIT ?", (guess, guess, limit))]
 
 
 def next_to_review(conn, skip=()):

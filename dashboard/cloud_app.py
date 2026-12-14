@@ -1,20 +1,19 @@
 """
 3Rhythm Dashboard website (Streamlit Community Cloud).
 
-Runs the same pages as app.py (homepage, sign-in, Dashboard, Bin alerts; see router.py)
-with live data from the 3Rhythm Simulator (sim_demo/sim_server.py).
+Runs the same pages as app.py (see router.py) with live data from the 3Rhythm Simulator (sim_demo/sim_server.py).
 It never shows made-up data: if the simulator is asleep it says so, keeps the last data it
 received and tries again on the next refresh.
 
 Main file path to use when deploying:  dashboard/cloud_app.py
 Secrets (optional) in the app's settings:
-    ECHOBIN_ADMIN_PASSWORD = "..."                        # default password: demo
+    ECHOBIN_ADMIN_PASSWORD = "..."                        # your own password
     ECHOBIN_SIM_URL = "https://echobin.onrender.com"      # default
 
 With the simulator on your own laptop:
     python sim_demo/sim_server.py                          (terminal 1)
     set ECHOBIN_SIM_URL=http://127.0.0.1:8765              (Windows, terminal 2)
-    python -m streamlit run dashboard/cloud_app.py         (password: demo)
+    python -m streamlit run dashboard/cloud_app.py
 """
 import os
 import sys
@@ -43,7 +42,7 @@ os.environ["ECHOBIN_DATA_DIR"] = str(SIM_DIR)
 
 
 def fetch_simulator_data():
-    """Only runs for signed-in admins, so the homepage never waits for the simulator."""
+    """Only called by admin pages, so the homepage never waits for the simulator."""
     if "data_source" in st.session_state:
         status = sim_link.sync(SIM_URL, SIM_DIR)
     else:
@@ -53,4 +52,4 @@ def fetch_simulator_data():
     st.session_state["data_source"] = status
 
 
-router.run(before_admin_page=fetch_simulator_data)
+router.run(fetch=fetch_simulator_data)

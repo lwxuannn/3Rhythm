@@ -1,11 +1,31 @@
-# 3rhythm-theme v2 (created by dashboard/app.py; delete this line to keep your own edits)
+# 3Rhythm design system, light colours. The dark colours are in dashboard/theme.py:
+# Streamlit cannot change its own theme from a button on the page, so the sun / moon switch
+# swaps CSS variables instead and this theme stays locked to light.
 [theme]
 base = "light"
-primaryColor = "#0066cc"
-backgroundColor = "#f5f5f7"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#1d1d1f"
-font = "sans serif"
+primaryColor = "#1d6a47"
+backgroundColor = "#f5f4ef"
+secondaryBackgroundColor = "#eceae3"
+textColor = "#1e211f"
+linkColor = "#1d6a47"
+borderColor = "#e0ded5"
+redColor = "#c2382e"
+orangeColor = "#a8690a"
+greenColor = "#1d6a47"
+font = "Archivo:https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&display=swap"
+headingFontSizes = ["1.6rem", "1.25rem", "1.02rem", "1rem", "0.9rem", "0.85rem"]
+headingFontWeights = [650, 650, 650, 600, 600, 600]
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 650
+baseRadius = "10px"
+buttonRadius = "10px"
+dataframeBorderColor = "#d3d0c5"
+dataframeHeaderBackgroundColor = "#f5f4ef"
+dataframeHeaderTextColor = "#5e645f"
+# one colour per bin: glass, metal, plastic, paper, reject
+chartCategoricalColors = ["#2f78b5", "#bd5f22", "#0e8c7c", "#b8890c", "#7d62b0"]
+paddingTop = "1rem"
+paddingBottom = "3rem"
 
 [client]
 toolbarMode = "minimal"

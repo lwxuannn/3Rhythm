@@ -3,9 +3,9 @@
 
 Run from the repo root (the folder that holds detections.csv and bin_levels.csv):
 
-    streamlit run dashboard/app.py        (password: demo)
+    streamlit run dashboard/app.py
 
-Optional: ECHOBIN_ADMIN_PASSWORD=<password> to use another password.
+Optional: ECHOBIN_ADMIN_PASSWORD=<password> to replace the default one in auth.py.
 Optional: ECHOBIN_DATA_DIR=<folder> to read the CSVs and keep echobin.db elsewhere.
 To show live data from the 3Rhythm Simulator, run dashboard/cloud_app.py (see README).
 

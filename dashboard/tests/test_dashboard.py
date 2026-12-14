@@ -18,11 +18,14 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import alert_stats  # noqa: E402
+import auth  # noqa: E402
 import echobin_db as db  # noqa: E402
+import router  # noqa: E402
 import telemetry  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 NO_ALERTS = {"failed": 0}
+ADMIN_PAGES = [page for entries in router.MENU.values() for page, _, _ in entries]
 
 
 def ts(minutes_ago):
@@ -69,6 +72,12 @@ class Database(Base):
         conn = self.connect()
         self.assertEqual(db.sync(conn, *self.files), (0, 0))
         self.assertEqual(db.summary(conn)["total"], 4)
+
+    def test_filter_by_model_guess(self):
+        self.fill()
+        conn = self.connect()
+        found = db.detections_by_ids(conn, db.recent_ids(conn, guess="glass"))
+        self.assertEqual(list(found["predicted"]), ["glass", "glass"])
 
     def test_sorted_is_not_accuracy(self):
         self.fill()
@@ -152,10 +161,12 @@ class Pages(Base):
 
     def test_admin_pages_need_the_password(self):
         self.fill()
-        for page in ("app_pages/Dashboard.py", "app_pages/Alerts.py"):
-            at = self.open(page)
-            self.assertFalse(at.tabs)
-            self.assertEqual(at.text_input[0].label, "Admin password")
+        for page in ADMIN_PAGES:
+            with self.subTest(page):
+                at = self.open(page)
+                self.assertFalse(at.metric)
+                self.assertEqual(at.text_input[0].label, "Admin password")
+                self.assertNotIn(auth.DEFAULT_PASSWORD, str([m.value for m in at.markdown]))
 
     def test_wrong_then_right_password_then_log_out(self):
         at = self.open("app_pages/Login.py", live_mode=False)
@@ -163,21 +174,32 @@ class Pages(Base):
         at.button[1].click().run()
         self.assertTrue(at.error)
         self.assertNotIn("signed_in", at.session_state)
-        at.text_input[0].set_value("demo")
+        at.text_input[0].set_value(auth.DEFAULT_PASSWORD)
         at.button[1].click().run()
         self.assertTrue(at.session_state["signed_in"])
-        self.assertEqual(len(at.tabs), 5)
+        self.assertEqual(len(at.metric), 4)
         at.button("profile_logout").click().run()
         self.assertFalse(at.session_state["signed_in"])
         self.assertEqual(at.button("home_go").label, "Admin Login")
 
     def test_admin_pages_with_and_without_data_in_both_modes(self):
-        for mode in ("Light", "Dark"):
-            for page in ("app_pages/Dashboard.py", "app_pages/Alerts.py"):
-                self.open(page, signed_in=True, live_mode=False, appearance=mode)
-        self.fill()
+        for _ in range(2):
+            for mode in ("Light", "Dark"):
+                for page in ADMIN_PAGES:
+                    with self.subTest(page=page, mode=mode):
+                        self.open(page, signed_in=True, live_mode=False, appearance=mode)
+            self.fill()                                           # second round: with data
         at = self.open("app_pages/Dashboard.py", signed_in=True, live_mode=False)
         self.assertIn("Glass (85%)", at.error[0].value)
+
+    def test_review_is_saved_and_counted(self):
+        self.fill()
+        at = self.open(auth.REVIEW_PAGE, signed_in=True)
+        answer = next(b for b in at.button if b.key.startswith("answer_glass_"))
+        answer.click().run()
+        self.assertFalse(at.exception, at.exception)
+        at.switch_page(auth.DASHBOARD_PAGE).run()
+        self.assertEqual(at.metric[3].value, "100.0%")
 
 
 if __name__ == "__main__":

@@ -86,5 +86,5 @@ def issues(conn, source, alert_summary):
             out.append(("bad", f"{name.title()} bin is {percent}% full."))
     if alert_summary["failed"]:
         out.append(("bad", f"Telegram messages that could not be sent: {alert_summary['failed']}. "
-                           "See Bin alerts."))
+                           "See Alerts."))
     return out

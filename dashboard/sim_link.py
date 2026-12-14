@@ -25,7 +25,7 @@ MYT = timezone(timedelta(hours=8), "MYT")   # Malaysia has no daylight saving ti
 MIN_SECONDS_BETWEEN_CALLS = 2                # many visitors -> at most one request every 2 s
 TIMEOUT_SECONDS = 15                         # the free online server needs ~1 min to wake up
 STATE_FILE = "sim_link_state.json"
-ALERTS_CSV = "telegram_alerts.csv"           # read by the Bin alerts page
+ALERTS_CSV = "telegram_alerts.csv"           # read by the Alerts page
 SIM_ALERT_SOURCE = "Simulator alert (no Telegram message sent)"
 BOT_ALERT_SOURCE = "Telegram bot (simulator)"
 
@@ -92,7 +92,7 @@ def _clean_level(row, shift):
 
 
 def _write_alert_log(conn, folder, data, shift):
-    """The Bin alerts page log.
+    """The Alerts page log.
     - Simulator started with --telegram: the bot's own log (real Sent / Failed).
     - Otherwise: FULL when a bin passes 80% and EMPTIED when it drops back to the re-arm
       level, marked as simulator alerts with NO Telegram message (delivered left empty)."""

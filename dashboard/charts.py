@@ -1,86 +1,64 @@
-"""Interactive ECharts charts that follow the dashboard's light / dark theme."""
+"""Charts (Apache ECharts, built into Streamlit) in the dashboard's light or dark colours."""
 import pandas as pd
-from streamlit_echarts import st_echarts
+import streamlit as st
 
 import theme
 
 
-def echo_chart(data, *, key, kind="bar", colors=None, percent=False, stacked=False,
-               area=False, height=280):
-    """Render a dashboard series or table as an interactive ECharts chart."""
-    C = theme.colors()
-    frame = data.to_frame() if isinstance(data, pd.Series) else data
-    palette = colors or [C["accent"]]
-    show_legend = len(frame.columns) > 1
+def chart(table, *, key, alt, kind="bar", colors=None, percent=False, height=280, threshold=None):
+    """table: index = time buckets or categories, one column per series. Several bar series
+    are stacked. threshold: a value to mark with a dashed line."""
+    c = theme.colors()
+    table = table.to_frame() if isinstance(table, pd.Series) else table
+    table = table.rename(columns=str)
+    palette = colors or [c["fill" if kind == "bar" else "accent"]]
 
-    if isinstance(frame.index, pd.DatetimeIndex):
-        single_day = frame.index.normalize().nunique() == 1
-        date_format = "%H:%M" if single_day else "%b %d %H:%M"
-        labels = frame.index.strftime(date_format).tolist()
+    if isinstance(table.index, pd.DatetimeIndex):
+        one_day = table.index.normalize().nunique() == 1
+        whole_days = (table.index == table.index.normalize()).all()
+        labels = table.index.strftime("%H:%M" if one_day and not whole_days
+                                      else "%d %b" if whole_days else "%d %b %H:%M")
     else:
-        labels = frame.index.map(lambda v: str(v).title()).tolist()
+        labels = table.index.map(str)
+    source = table.round(1).reset_index(drop=True)
+    source.insert(0, "x", labels)
 
     series = []
-    for i, (name, values) in enumerate(frame.items()):
-        trace = {
-            "name": str(name).title() if not percent else str(name),
-            "type": kind,
-            "data": [None if pd.isna(value) else round(float(value), 2) for value in values],
-            "emphasis": {"focus": "series"},
-        }
+    for i, name in enumerate(table.columns):
+        s = {"type": kind, "name": name, "encode": {"x": "x", "y": name},
+             "emphasis": {"focus": "series" if len(table.columns) > 1 else "none"}}
         if kind == "bar":
-            trace["barMaxWidth"] = 34
-            trace["itemStyle"] = {"borderRadius": 2 if stacked else [4, 4, 0, 0],
-                                  "borderColor": C["surface"],
-                                  "borderWidth": 1}
-            if stacked:
-                trace["stack"] = "drops"
+            s |= {"barMaxWidth": 28, "stack": "all",
+                  "itemStyle": {"borderColor": c["surface"], "borderWidth": 1, "borderRadius": 2}}
         else:
-            trace["connectNulls"] = True
-            trace["showSymbol"] = len(frame) <= 2 or bool(values.isna().any())
-            trace["symbolSize"] = 8
-            trace["lineStyle"] = {"width": 2}
-            if area:
-                color = palette[i % len(palette)]
-                trace["areaStyle"] = {"color": {
-                    "type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1,
-                    "colorStops": [{"offset": 0, "color": color + "55"},
-                                   {"offset": 1, "color": color + "05"}]}}
-        series.append(trace)
+            s |= {"connectNulls": True, "symbol": "circle", "symbolSize": 7,
+                  "showSymbol": len(table) <= 2 or bool(table[name].isna().any()),
+                  "lineStyle": {"width": 2}}
+        if threshold and i == 0:
+            s["markLine"] = {
+                "silent": True, "symbol": "none", "data": [{"yAxis": threshold}],
+                "lineStyle": {"color": c["bad"], "type": "dashed", "width": 1.5},
+                "label": {"show": False}}
+        series.append(s)
 
-    options = {
-        "color": palette,
-        "backgroundColor": "transparent",
-        "textStyle": {"fontFamily": theme.FONT, "color": C["text"]},
-        "tooltip": {
-            "trigger": "axis",
-            "axisPointer": {"type": "shadow" if kind == "bar" else "line"},
-            "backgroundColor": C["surface"],
-            "borderColor": C["border"],
-            "textStyle": {"fontFamily": theme.FONT, "color": C["text"]},
-        },
-        "legend": {"show": show_legend, "type": "scroll", "top": 0, "icon": "roundRect",
-                   "itemWidth": 12, "itemHeight": 12, "textStyle": {"color": C["text"]}},
-        "grid": {"top": 40 if show_legend else 14, "left": 8, "right": 14, "bottom": 8,
+    text = {"fontFamily": theme.FONT, "color": c["ink"]}
+    legend = len(series) > 1
+    y_axis = {"type": "value", "min": 0,
+              "axisLabel": {"color": c["muted"], "formatter": "{value}%" if percent else "{value}"},
+              "splitLine": {"lineStyle": {"color": c["line"]}}}
+    y_axis |= {"max": 100} if percent else {"minInterval": 1}
+    st.echarts_chart({
+        "color": palette, "backgroundColor": "transparent", "textStyle": text,
+        "dataset": {"source": source},
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow" if kind == "bar" else "line"},
+                    "backgroundColor": c["surface"], "borderColor": c["line2"], "textStyle": text,
+                    **({"valueFormatter": "%.0f%%"} if percent else {})},
+        "legend": {"show": legend, "type": "scroll", "top": 0, "left": 0, "icon": "roundRect",
+                   "itemWidth": 10, "itemHeight": 10, "itemGap": 16, "textStyle": text},
+        "grid": {"top": 38 if legend else 12, "left": 4, "right": 30, "bottom": 4,
                  "containLabel": True},
-        "xAxis": {
-            "type": "category",
-            "data": labels,
-            "boundaryGap": kind == "bar",
-            "axisLabel": {"hideOverlap": True, "color": C["muted"], "alignMaxLabel": "right"},
-            "axisTick": {"show": False},
-            "axisLine": {"lineStyle": {"color": C["border"]}},
-        },
-        "yAxis": {
-            "type": "value",
-            "min": 0,
-            "axisLabel": {"color": C["muted"], "formatter": "{value}%" if percent else "{value}"},
-            "splitLine": {"lineStyle": {"color": C["grid"], "type": "dashed"}},
-        },
-        "series": series,
-    }
-    if percent:
-        options["yAxis"]["max"] = 100
-    elif kind == "bar":
-        options["yAxis"]["minInterval"] = 1
-    st_echarts(options=options, height=f"{height}px", key=f"{key}-{C['name']}")
+        "xAxis": {"type": "category", "boundaryGap": kind == "bar", "axisTick": {"show": False},
+                  "axisLabel": {"color": c["muted"], "hideOverlap": True},
+                  "axisLine": {"lineStyle": {"color": c["line2"]}}},
+        "yAxis": y_axis, "series": series,
+    }, theme=None, height=height, key=f"chart_{key}", alt=alt)

@@ -10,20 +10,18 @@ DEFAULT_PASSWORD = "demo"   # used when ECHOBIN_ADMIN_PASSWORD is not set
 HOME_PAGE = "app_pages/Home.py"
 LOGIN_PAGE = "app_pages/Login.py"
 DASHBOARD_PAGE = "app_pages/Dashboard.py"
+BINS_PAGE = "app_pages/Bins.py"
+REVIEW_PAGE = "app_pages/Review.py"
+PERFORMANCE_PAGE = "app_pages/Performance.py"
 ALERTS_PAGE = "app_pages/Alerts.py"
+SYSTEM_PAGE = "app_pages/System.py"
 
 
 def _password():
-    """(password, using_default). ECHOBIN_ADMIN_PASSWORD (or the website secret of the same
-    name) replaces the default; stray quotes or spaces around it are ignored."""
+    """ECHOBIN_ADMIN_PASSWORD (or the website secret of the same name) replaces the default;
+    stray quotes or spaces around it are ignored."""
     password = os.environ.get("ECHOBIN_ADMIN_PASSWORD", "").strip().strip('"').strip("'")
-    return (password, False) if password else (DEFAULT_PASSWORD, True)
-
-
-def default_password_hint():
-    """The demo password while no own password is set, otherwise None."""
-    password, using_default = _password()
-    return password if using_default else None
+    return password or DEFAULT_PASSWORD
 
 
 def signed_in():
@@ -40,8 +38,7 @@ def require_login(page):
 
 
 def try_sign_in(entered):
-    password, _ = _password()
-    if hmac.compare_digest(entered.strip().encode(), password.encode()):
+    if hmac.compare_digest(entered.strip().encode(), _password().encode()):
         st.session_state["signed_in"] = True
         return True
     time.sleep(1)                                   # slow down password guessing
