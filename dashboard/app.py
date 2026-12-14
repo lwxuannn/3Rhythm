@@ -8,8 +8,10 @@ Run from the repo root (the folder that holds detections.csv and bin_levels.csv)
     streamlit run dashboard/app.py
 
 Optional: ECHOBIN_DATA_DIR=<folder> to read the CSVs and keep echobin.db elsewhere.
+To show the sorting SIMULATION instead, run dashboard/cloud_app.py (see README).
 """
 import hmac
+import html
 import os
 import time
 from datetime import datetime
@@ -17,9 +19,10 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from streamlit_echarts import st_echarts
 
 import echobin_db as db
+import theme
+from charts import bins_chart, echo_chart
 
 DATA_DIR = Path(os.environ.get("ECHOBIN_DATA_DIR", "."))
 DETECTIONS_CSV = DATA_DIR / "detections.csv"
@@ -41,267 +44,16 @@ PERIODS = {
 
 DASHBOARD_TITLE = "EchoBin Admin Dashboard"
 st.set_page_config(page_title=DASHBOARD_TITLE, page_icon="♻️", layout="wide")
-
-
-def toggle_appearance():
-    current = st.session_state.get("appearance", "Light")
-    st.session_state["appearance"] = "Light" if current == "Dark" else "Dark"
-
-
-appearance = st.session_state.get("appearance", "Light")
-dark_mode = appearance == "Dark"
-toggle_label = "Switch to light mode" if dark_mode else "Switch to dark mode"
-toggle_icons = "☀\u2003\u2002**☾**" if dark_mode else "**☀**\u2003\u2002☾"
-toggle_track = "#343e63" if dark_mode else "#dbe1e9"
-toggle_inactive = "#b6c0db" if dark_mode else "#596477"
-toggle_active = "#4358b8" if dark_mode else "#9e5100"
-toggle_offset = "52px" if dark_mode else "0"
-with st.container(key="theme_toolbar"):
-    st.button(toggle_icons, key="appearance_toggle", help=toggle_label, on_click=toggle_appearance)
-
-if dark_mode:
-    page, surface, text, muted, border = "#101524", "#1a2238", "#f1f3f8", "#b4bdce", "#36415d"
-else:
-    page, surface, text, muted, border = "#f3f5fb", "#ffffff", "#1d2330", "#505b70", "#dce1ea"
-
-metric_wash = "24%" if dark_mode else "12%"
-
-st.markdown(
-    f"""
-    <style>
-    .stApp {{
-        color-scheme: {appearance.lower()};
-        --text-color: {text};
-        --background-color: {page};
-        --secondary-background-color: {surface};
-        background-color: {page};
-        color: {text};
-    }}
-    [data-testid="stHeader"] {{ background-color: {page}; color: {text}; }}
-    [data-testid="stSidebar"], [data-baseweb="popover"],
-    [data-baseweb="popover"] [role="listbox"],
-    [data-baseweb="select"] > div, [data-baseweb="input"],
-    [data-baseweb="base-input"], .stApp pre {{
-        background-color: {surface};
-        color: {text};
-        border-color: {border};
-    }}
-    .stApp :is(h1, h2, h3, h4, label, input, [role="tab"], [role="option"],
-                [data-testid="stMetricValue"], [data-testid="stMetricLabel"]) {{ color: {text}; }}
-    .stApp [data-testid="stCaptionContainer"] {{ color: {muted}; }}
-    .stApp [data-testid="stAlert"] {{ color: #1d2330; }}
-    .stApp :is(.stButton, .stDownloadButton, .stFormSubmitButton) button {{
-        color: {text};
-        background-color: {surface};
-        border-color: {border};
-    }}
-    .stApp .st-key-theme_toolbar [data-testid="stButton"] {{
-        display: grid;
-        width: 100%;
-        justify-items: end;
-        text-align: end;
-    }}
-    .stApp .st-key-theme_toolbar [data-testid="stButton"] > * {{
-        width: max-content;
-        margin-inline-start: auto;
-    }}
-    .stApp h1.echo-dashboard-title {{
-        text-align: center;
-        font-size: clamp(2.35rem, 1.9rem + 1.75vw, 3.5rem);
-        line-height: 1.12;
-        margin: -0.75rem 0 0;
-        padding-top: 0;
-    }}
-    .stApp .st-key-dashboard_period [data-baseweb="select"] > div,
-    [data-baseweb="popover"] [role="listbox"] {{
-        color: #111;
-        background-color: #f5f6f8;
-        color-scheme: light;
-    }}
-    .stApp .st-key-dashboard_period [data-baseweb="select"] :is(input, span, div),
-    [data-baseweb="popover"] [role="listbox"] [role="option"] {{
-        color: #111 !important;
-        -webkit-text-fill-color: #111 !important;
-        caret-color: #111;
-    }}
-    .stApp .st-key-dashboard_period [data-baseweb="select"] svg {{
-        fill: #111;
-    }}
-    .stApp [data-testid="stTabs"] [role="tablist"] {{
-        justify-content: safe center;
-        gap: clamp(0.5rem, 2vw, 1.75rem);
-    }}
-    .stApp [data-testid="stTabs"] [role="tab"] :is(p, span) {{
-        font-size: clamp(0.95rem, 0.83rem + 0.4vw, 1.125rem);
-    }}
-    .stApp .st-key-appearance_toggle button {{
-        position: relative;
-        isolation: isolate;
-        display: grid;
-        place-items: center;
-        width: 104px;
-        height: 48px;
-        padding: 0;
-        border: 1px solid {border};
-        border-radius: 999px;
-        background: {toggle_track};
-        color: {toggle_inactive};
-        box-shadow: inset 0 2px 6px rgb(10 20 40 / 25%);
-    }}
-    .stApp .st-key-appearance_toggle button::before {{
-        content: "";
-        position: absolute;
-        z-index: -1;
-        top: 2px;
-        left: 3px;
-        width: 42px;
-        height: 42px;
-        border-radius: 50%;
-        background: linear-gradient(#fff, #e9edf5);
-        box-shadow: 0 2px 5px rgb(10 20 40 / 28%);
-        transform: translateX({toggle_offset});
-        transition: transform 160ms ease-out;
-    }}
-    .stApp .st-key-appearance_toggle button p {{
-        margin: 0;
-        font: 21px/1 "Segoe UI Symbol", system-ui, sans-serif;
-        color: {toggle_inactive};
-        white-space: nowrap;
-    }}
-    .stApp .st-key-appearance_toggle button strong {{
-        color: {toggle_active};
-        font-weight: 600;
-    }}
-    .stApp .st-key-appearance_toggle button:focus-visible {{
-        outline: 2px solid #3686e8;
-        outline-offset: 2px;
-    }}
-    @media (prefers-reduced-motion: reduce) {{
-        .stApp .st-key-appearance_toggle button::before {{ transition: none; }}
-    }}
-    .stApp [data-testid="stMetric"] {{
-        --metric-accent: #a77be5;
-        padding: clamp(0.75rem, 1.5vw, 1.25rem);
-        min-height: 108px;
-        border: 1px solid {border};
-        border-top: 3px solid var(--metric-accent);
-        border-radius: 16px;
-        background: {surface};
-        background: linear-gradient(135deg,
-            color-mix(in srgb, var(--metric-accent) {metric_wash}, {surface}), {surface});
-    }}
-    .stApp [data-testid="stHorizontalBlock"] > :nth-child(2) [data-testid="stMetric"] {{
-        --metric-accent: #31b9d1;
-    }}
-    .stApp [data-testid="stHorizontalBlock"] > :nth-child(3) [data-testid="stMetric"] {{
-        --metric-accent: #eb8553;
-    }}
-    .stApp [data-testid="stHorizontalBlock"] > :nth-child(4) [data-testid="stMetric"] {{
-        --metric-accent: #34af94;
-    }}
-    .stApp [class*="st-key-overview_chart_"] {{
-        background-color: {surface};
-        border: 1px solid {border};
-        border-radius: 18px;
-        padding: clamp(0.75rem, 2vw, 1.5rem);
-    }}
-    .stApp [class*="st-key-overview_chart_"] h3 {{
-        font-size: clamp(1.125rem, 1rem + 0.7vw, 1.4rem);
-    }}
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-
-def echo_chart(data, *, key, kind="bar", colors=None, percent=False,
-               stacked=False, color_by_category=False):
-    """Render a dashboard series or table as an interactive ECharts chart."""
-    frame = data.to_frame() if isinstance(data, pd.Series) else data
-    palette = colors or ["#3686e8", "#eb8553", "#22a386", "#a77be5", "#ca558c", "#b29435",
-                         "#33a5bd", "#db646b", "#6d9740", "#737fd8"]
-    font = "Times New Roman, Times, serif"
-    show_legend = len(frame.columns) > 1
-
-    if isinstance(frame.index, pd.DatetimeIndex):
-        single_day = frame.index.normalize().nunique() == 1
-        date_format = "%H:%M" if single_day else "%b %d, %Y %H:%M"
-        labels = frame.index.strftime(date_format).tolist()
-    else:
-        labels = frame.index.map(str).tolist()
-
-    series = []
-    for name, values in frame.items():
-        trace = {
-            "name": str(name),
-            "type": kind,
-            "data": [None if pd.isna(value) else float(value) for value in values],
-        }
-        if kind == "bar":
-            trace["barMaxWidth"] = 36
-            if stacked:
-                trace["stack"] = "drops"
-            else:
-                if color_by_category:
-                    trace["colorBy"] = "data"
-                trace["itemStyle"] = {"borderRadius": [5, 5, 0, 0]}
-        else:
-            trace["showSymbol"] = len(frame) == 1 or int(values.count()) == 1
-            trace["lineStyle"] = {"width": 3}
-        series.append(trace)
-
-    options = {
-        "color": palette,
-        "backgroundColor": "transparent",
-        "textStyle": {"fontFamily": font, "color": text},
-        "tooltip": {
-            "trigger": "axis",
-            "backgroundColor": surface,
-            "borderColor": border,
-            "textStyle": {"fontFamily": font, "color": text},
-        },
-        "legend": {"show": show_legend, "type": "scroll", "top": 0, "textStyle": {"color": text}},
-        "grid": {
-            "top": 42 if show_legend else 16,
-            "left": 12,
-            "right": 16,
-            "bottom": 14,
-            "containLabel": True,
-        },
-        "xAxis": {
-            "type": "category",
-            "data": labels,
-            "boundaryGap": kind == "bar",
-            "axisLabel": {"hideOverlap": True, "color": muted},
-            "axisTick": {"show": False},
-            "axisLine": {"lineStyle": {"color": border}},
-        },
-        "yAxis": {
-            "type": "value",
-            "min": 0,
-            "axisLabel": {
-                "color": muted,
-                "formatter": "{value}%" if percent else "{value}",
-            },
-            "splitLine": {"lineStyle": {"color": border}},
-        },
-        "series": series,
-    }
-
-    if percent:
-        options["yAxis"]["max"] = 100
-    elif kind == "bar":
-        options["yAxis"]["minInterval"] = 1
-
-    chart_theme = "dark" if dark_mode else ""
-    st_echarts(options=options, height="280px", theme=chart_theme, key=f"{key}-{appearance}")
+theme.apply()
+C = theme.colors()
+dark_mode = theme.is_dark()
 
 
 # -------------------------------------------------------------------- login
 def require_login():
     password = os.environ.get("ECHOBIN_ADMIN_PASSWORD")
     if not password:
-        st.markdown(f'<h1 class="echo-dashboard-title">{DASHBOARD_TITLE}</h1>', unsafe_allow_html=True)
+        theme.hero(DASHBOARD_TITLE, "Smart waste sorting · admin view")
         st.error("No admin password is set, so the dashboard is locked.")
         st.code("set ECHOBIN_ADMIN_PASSWORD=choose-a-password      (Windows)\n"
                 "export ECHOBIN_ADMIN_PASSWORD=choose-a-password   (Mac / Linux)")
@@ -309,16 +61,24 @@ def require_login():
         st.stop()
     if st.session_state.get("signed_in"):
         return
-    st.markdown(f'<h1 class="echo-dashboard-title">{DASHBOARD_TITLE}</h1>', unsafe_allow_html=True)
-    with st.form("login"):
-        entered = st.text_input("Admin password", type="password")
-        go = st.form_submit_button("Sign in")
-    if go:
-        if hmac.compare_digest(entered.encode(), password.encode()):
-            st.session_state["signed_in"] = True
-            st.rerun()
-        time.sleep(1)                       # slow down password guessing
-        st.error("Wrong password.")
+    theme.hero(DASHBOARD_TITLE, "Smart waste sorting · admin view", theme.source_pills())
+    with st.sidebar:
+        theme.theme_toggle()
+    _, middle, _ = st.columns([1, 1.3, 1])
+    with middle:
+        with st.form("login"):
+            st.markdown("### 🔐 Admin sign-in")
+            entered = st.text_input("Admin password", type="password",
+                                    placeholder="Enter the admin password")
+            go = st.form_submit_button("Sign in", use_container_width=True)
+        st.markdown('<div class="eb-login-note">For the EchoBin team only.</div>',
+                    unsafe_allow_html=True)
+        if go:
+            if hmac.compare_digest(entered.encode(), password.encode()):
+                st.session_state["signed_in"] = True
+                st.rerun()
+            time.sleep(1)                       # slow down password guessing
+            st.error("Wrong password.")
     st.stop()
 
 
@@ -347,18 +107,61 @@ def human_age(seconds):
 
 
 def bin_status(info):
-    """(label, percent or None) for one bin's latest reading."""
+    """(icon, label, status colour, percent or None) for one bin's latest reading."""
     if info is None:
-        return "No data yet (sensor offline or not calibrated)", None
+        return "⚪", "No data yet", theme.STATUS["idle"], None
     age = seconds_ago(info["ts"])
-    if age > STALE_SECONDS:
-        return f"Sensor silent, last reading {human_age(age)}", info["percent"]
     p = info["percent"]
+    if age > STALE_SECONDS:
+        return "⚪", f"Sensor silent · {human_age(age)}", theme.STATUS["idle"], p
     if p >= FULL_PERCENT:
-        return "🔴 Full: empty it", p
+        return "🔴", "Full: empty it", theme.STATUS["critical"], p
     if p >= WARN_PERCENT:
-        return "🟡 Filling up", p
-    return "🟢 OK", p
+        return "🟡", "Filling up", theme.STATUS["warning"], p
+    return "🟢", "OK", theme.STATUS["good"], p
+
+
+def bin_cards(levels_now):
+    bc = theme.bin_colors()
+    cards = []
+    for name in db.BIN_ORDER:
+        info = levels_now.get(name)
+        icon, label, _, percent = bin_status(info)
+        fill = 0 if percent is None else max(0, min(100, int(percent)))
+        sub = (f"{info['distance_mm']} mm to contents · {human_age(seconds_ago(info['ts']))}"
+               if info else "Waiting for the first reading")
+        cards.append(
+            f'<div class="eb-bin"><div class="eb-bin-head">'
+            f'<span class="eb-bin-name"><span class="eb-swatch" style="background:{bc[name]}"></span>'
+            f'{name.title()}</span>'
+            f'<span class="eb-bin-pct">{"—" if percent is None else f"{percent}%"}</span></div>'
+            f'<div class="eb-tank" role="img" aria-label="{name} bin {fill}% full">'
+            f'<div class="eb-tank-fill" style="height:{fill}%;background:linear-gradient(180deg,'
+            f'{bc[name]}cc,{bc[name]})"></div>'
+            f'<div class="eb-tank-line" style="bottom:{FULL_PERCENT}%"><span>{FULL_PERCENT}%</span></div>'
+            f'</div><div class="eb-chip">{icon} {html.escape(label)}</div>'
+            f'<div class="eb-sub">{html.escape(sub)}</div></div>')
+    st.markdown(f'<div class="eb-bins">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+def recent_feed(conn, limit=6):
+    rows = conn.execute("SELECT ts, predicted, confidence, sent_to_bin FROM detections "
+                        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    if not rows:
+        st.caption("No drops yet. Drop an item in the simulation and it appears here.")
+        return
+    bc = theme.bin_colors()
+    items = []
+    for ts, predicted, conf, sent in rows:
+        color = bc.get(sent, C["accent"])
+        arrow = f"→ {sent.title()} bin" if sent != "reject" else "→ Reject bin (unsure)"
+        items.append(
+            f'<div class="eb-drop"><div><b>{html.escape(predicted.title())}</b> '
+            f'<small>{html.escape(arrow)}</small></div>'
+            f'<small>{conf * 100:.0f}% · {human_age(seconds_ago(ts))}</small>'
+            f'<div class="eb-bar"><i style="width:{conf * 100:.0f}%;background:{color}"></i></div>'
+            f'</div>')
+    st.markdown(f'<div class="eb-feed">{"".join(items)}</div>', unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------------- page
@@ -366,54 +169,69 @@ require_login()
 
 conn = db.connect(DB_PATH)
 new_det, new_lvl = db.sync(conn, DETECTIONS_CSV, LEVELS_CSV)
+source = theme.data_source()
 
 with st.sidebar:
-    st.header("EchoBin Admin")
+    st.markdown("## ♻️ EchoBin")
+    theme.theme_toggle()
+    st.divider()
     period_name = st.selectbox("Period", list(PERIODS), index=1, key="dashboard_period")
     hours, bucket = PERIODS[period_name]
     start = db.since(hours)
-    live = st.checkbox("Live mode (auto-refresh)", value=False)
-    every = st.slider("Refresh every (seconds)", 5, 60, 10)
+    simulated = bool(source) and source["kind"] == "simulation"
+    live = st.toggle("Live mode (auto-refresh)", value=simulated, key="live_mode")
+    every = st.slider("Refresh every (seconds)", 3, 60, 5 if simulated else 10)
     st.divider()
-    st.caption(f"Data folder: {DATA_DIR.resolve()}")
-    st.caption(f"Database: {DB_PATH.name}")
-    st.caption(f"Imported this refresh: {new_det} drops, {new_lvl} level readings")
-    if st.button("Sign out"):
+    if source:
+        st.caption(source["sidebar"])
+    else:
+        st.caption(f"Data folder: {DATA_DIR.resolve()}")
+        st.caption(f"Imported this refresh: {new_det} drops, {new_lvl} level readings")
+    if st.button("Sign out", use_container_width=True):
         st.session_state["signed_in"] = False
         st.rerun()
 
-st.markdown(f'<h1 class="echo-dashboard-title">{DASHBOARD_TITLE}</h1>', unsafe_allow_html=True)
+pills = theme.source_pills() + [(f"Updated {datetime.now():%H:%M:%S}", "")]
+theme.hero(DASHBOARD_TITLE, "Smart waste sorting · sound-based AI · admin view", pills)
+theme.source_banner()
 
 levels_now = db.latest_levels(conn)
 for name in db.BIN_ORDER:
     info = levels_now.get(name)
     if info and info["percent"] >= FULL_PERCENT and seconds_ago(info["ts"]) <= STALE_SECONDS:
-        st.error(f"{name.title()} bin is {info['percent']}% full. Please empty it.")
+        st.error(f"**{name.title()} bin is {info['percent']}% full.** Please empty it.", icon="🚨")
 
 total_ever = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
 if total_ever == 0 and not levels_now:
-    st.info("No data yet. Start echobin_host.py in live mode (it writes detections.csv and "
-            "bin_levels.csv), or try the fake data: "
-            "`python dashboard/make_demo_data.py --out demo_data`, then run the dashboard "
-            "with `ECHOBIN_DATA_DIR=demo_data`.")
+    if source:
+        st.info("No simulated drops yet. Open the simulation, drop an item and move the "
+                "bin-level sliders. This page updates by itself in Live mode.")
+    else:
+        st.info("No data yet. Start echobin_host.py in live mode (it writes detections.csv and "
+                "bin_levels.csv), or try the fake data: "
+                "`python dashboard/make_demo_data.py --out demo_data`, then run the dashboard "
+                "with `ECHOBIN_DATA_DIR=demo_data`.")
 
-tab_overview, tab_bins, tab_review = st.tabs(["Overview", "Bin fullness", "Review & report"])
+tab_overview, tab_bins, tab_review = st.tabs(["📊 Overview", "🗑️ Bin fullness",
+                                              "✅ Review & report"])
 
 # ---------------------------------------------------------------- overview
 with tab_overview:
     s = db.summary(conn, start)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total drops", s["total"])
-    c2.metric("Success rate", pct(s["success_rate"]),
-              help="Share of drops sorted into a material bin (glass, metal, paper or plastic) "
-                   "instead of reject. This is NOT accuracy: the system cannot know if the "
-                   "sorted item was really that material. See Verified accuracy.")
-    c3.metric("Reject rate", pct(s["reject_rate"]),
-              help="Share of drops the model was not sure about (confidence below the host's "
-                   "CONF_MIN, default 40%). They go to the reject bin for manual checking.")
-    c4.metric("Verified accuracy", pct(s["verified_rate"]),
-              help=f"Among the {s['reviewed']} drops you reviewed in this period, the share "
-                   "that ended up in the correct bin. Review drops in the third tab.")
+    with st.container(key="kpis"):
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Total drops", s["total"], help=f"Items dropped in: {period_name.lower()}.")
+        c2.metric("Success rate", pct(s["success_rate"]),
+                  help="Share of drops sorted into a material bin (glass, metal, paper or "
+                       "plastic) instead of reject. This is NOT accuracy: the system cannot "
+                       "know if the sorted item was really that material. See Verified accuracy.")
+        c3.metric("Reject rate", pct(s["reject_rate"]),
+                  help="Share of drops the model was not sure about (confidence below the "
+                       "host's CONF_MIN, default 40%). They go to the reject bin for manual "
+                       "checking.")
+        c4.metric("Verified accuracy", pct(s["verified_rate"]),
+                  help=f"Among the {s['reviewed']} drops you reviewed in this period, the share "
+                       "that ended up in the correct bin. Review drops in the third tab.")
     if s["reviewed"] == 0 and s["total"] > 0:
         st.caption("Verified accuracy needs your input: open 'Review & report' and tell the "
                    "dashboard what a few items really were.")
@@ -421,37 +239,46 @@ with tab_overview:
         st.caption(f"Based on {s['reviewed']} reviewed drops. The model's top guess was right "
                    f"{pct(s['guess_rate'])} of the time (before the reject rule).")
 
-    left, right = st.columns(2)
-    with left, st.container(key="overview_chart_drops"):
+    st.write("")
+    left, right = st.columns([1.6, 1])
+    with left, st.container(key="card_drops"):
         st.subheader("Drops over time")
         tl = db.timeline(conn, start, bucket)
         if tl.empty:
             st.caption("No drops in this period.")
         else:
-            echo_chart(tl, key="drops-over-time", stacked=True)
-    with right, st.container(key="overview_chart_success"):
-        st.subheader("Success rate over time")
-        if tl.empty:
-            st.caption("No drops in this period.")
-        else:
-            rate = (tl["Sorted"] / (tl["Sorted"] + tl["Rejected"]) * 100).rename("Success rate (%)")
-            echo_chart(rate, key="success-rate", kind="line", percent=True)
+            bc = theme.bin_colors()
+            echo_chart(tl, key="drops-over-time", stacked=True,
+                       colors=[theme.series_colors()[0], bc["reject"]])
+    with right, st.container(key="card_feed"):
+        st.subheader("Latest drops")
+        recent_feed(conn)
 
     left, right = st.columns(2)
-    with left, st.container(key="overview_chart_bins"):
+    with left, st.container(key="card_bins"):
         st.subheader("Where the items went")
         counts = db.counts_by_bin(conn, start)
         if counts.sum() == 0:
             st.caption("No drops in this period.")
         else:
-            echo_chart(counts.rename("Items"), key="items-by-bin", color_by_category=True)
-    with right, st.container(key="overview_chart_confidence"):
+            bins_chart(counts, key="items-by-bin")
+    with right, st.container(key="card_success"):
+        st.subheader("Success rate over time")
+        if tl.empty:
+            st.caption("No drops in this period.")
+        else:
+            rate = (tl["Sorted"] / (tl["Sorted"] + tl["Rejected"]) * 100).rename("Success rate (%)")
+            echo_chart(rate, key="success-rate", kind="line", percent=True, area=True,
+                       colors=[theme.STATUS["good"]])
+
+    with st.container(key="card_confidence"):
         st.subheader("Model confidence")
         hist = db.confidence_histogram(conn, start)
         if hist.sum() == 0:
             st.caption("No drops in this period.")
         else:
-            echo_chart(hist.rename("Drops"), key="model-confidence", color_by_category=True)
+            echo_chart(hist.rename("Drops"), key="model-confidence", height=240,
+                       colors=[C["accent"]])
             st.caption("Drops under the CONF_MIN threshold (default 40%) become rejects. "
                        "Lots of rejects just above that line suggest the threshold is too strict; "
                        "lots of wrong sorts at high confidence suggest the model needs more data.")
@@ -459,36 +286,32 @@ with tab_overview:
 # -------------------------------------------------------------------- bins
 with tab_bins:
     st.subheader("Current fullness")
-    cols = st.columns(len(db.BIN_ORDER))
-    for col, name in zip(cols, db.BIN_ORDER):
-        info = levels_now.get(name)
-        label, percent = bin_status(info)
-        with col:
-            st.markdown(f"**{name.title()}**")
-            st.metric("Fullness", "—" if percent is None else f"{percent}%")
-            st.progress(0 if percent is None else max(0, min(100, int(percent))))
-            st.caption(label)
-            if info:
-                st.caption(f"{info['distance_mm']} mm to contents · "
-                           f"updated {human_age(seconds_ago(info['ts']))}")
-    st.caption("A bin only appears once its distance sensor has been calibrated "
-               "(CAL EMPTY and CAL FULL commands). Left to right as built.")
+    bin_cards(levels_now)
+    st.caption("Left to right as built. The dashed line is the 80% alert level. A bin only "
+               "shows a value once its distance sensor has been calibrated (CAL EMPTY and "
+               "CAL FULL), or once its slider moves in the simulation.")
 
-    st.subheader("Fullness history")
-    hist_levels = db.level_history(conn, start, bucket)
-    if hist_levels.empty:
-        st.caption("No level readings in this period.")
-    else:
-        echo_chart(hist_levels, key="fullness-history", kind="line", percent=True)
-        st.caption("A drop back to near 0% means somebody emptied that bin.")
-
-    st.subheader("Full-bin alerts")
-    alerts = db.full_alerts(conn, 20)
-    if alerts.empty:
-        st.caption("No bin has reached 80% yet.")
-    else:
-        alerts = alerts.rename(columns={"ts": "Time", "bin": "Bin", "percent": "Fullness (%)"})
-        st.dataframe(alerts, hide_index=True)
+    st.write("")
+    left, right = st.columns([1.6, 1])
+    with left, st.container(key="card_history"):
+        st.subheader("Fullness history")
+        hist_levels = db.level_history(conn, start, bucket)
+        if hist_levels.empty:
+            st.caption("No level readings in this period.")
+        else:
+            bc = theme.bin_colors()
+            echo_chart(hist_levels, key="fullness-history", kind="line", percent=True,
+                       colors=[bc.get(col, C["accent"]) for col in hist_levels.columns])
+            st.caption("A drop back to near 0% means somebody emptied that bin.")
+    with right, st.container(key="card_alerts"):
+        st.subheader("Full-bin alerts")
+        alerts = db.full_alerts(conn, 20)
+        if alerts.empty:
+            st.caption("No bin has reached 80% yet.")
+        else:
+            alerts["bin"] = alerts["bin"].str.title()
+            alerts = alerts.rename(columns={"ts": "Time", "bin": "Bin", "percent": "Fullness (%)"})
+            st.dataframe(alerts, hide_index=True, use_container_width=True)
 
 # ------------------------------------------------------------------ review
 with tab_review:
@@ -522,11 +345,13 @@ with tab_review:
             edited = st.data_editor(
                 table,
                 hide_index=True,
+                use_container_width=True,
                 disabled=["id", "Time", "Model guess", "Confidence (%)", "Sent to bin"],
                 column_config={
                     "True material": st.column_config.SelectboxColumn(
                         "True material", options=db.MATERIALS, required=False),
-                    "Confidence (%)": st.column_config.NumberColumn(format="%d%%"),
+                    "Confidence (%)": st.column_config.ProgressColumn(
+                        "Confidence (%)", format="%d%%", min_value=0, max_value=100),
                 },
                 key=f"review_editor_{st.session_state['review_ver']}",
             )
@@ -548,7 +373,7 @@ with tab_review:
     if cm.values.sum() == 0:
         st.caption("No reviewed drops in this period yet.")
     else:
-        st.dataframe(cm)
+        st.dataframe(cm, use_container_width=True)
         st.caption("Correct sorts are on the diagonal (glass→glass, metal→metal, ...). "
                    "Anything in the 'reject' column was held back for manual checking.")
 

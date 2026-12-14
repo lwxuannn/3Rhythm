@@ -2,7 +2,8 @@
 
 For the admin only (not for users). Shows how well the sorter is doing and how full each bin is.
 
-> **Live dashboard (demo data):** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/
+> **Live dashboard:** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/
+> The website version (`cloud_app.py`) shows **simulated** data from the online sorting simulation (https://echobin.onrender.com), clearly labelled. See "Website version" below.
 
 ## What it shows
 
@@ -43,6 +44,36 @@ streamlit run dashboard/app.py
 ```
 
 The demo data is fake. Keep it in its own folder.
+
+## Website version (`cloud_app.py`), linked to the simulation
+
+`cloud_app.py` is the entry file for Streamlit Community Cloud. It picks the data source, then shows two pages in the sidebar: **Dashboard** (`app.py`) and **Bin alerts** (`pages/Alerts.py`).
+
+| Setting (app secret or environment variable) | Default | What it does |
+|---|---|---|
+| `ECHOBIN_ADMIN_PASSWORD` | none (required) | Admin password |
+| `ECHOBIN_DATA_SOURCE` | `simulation` | `simulation` = live data from the sorting simulation, `demo` = the old fake data |
+| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the simulation server |
+
+How the link works: the simulation server (`sim_demo/sim_server.py`) has a read-only endpoint, `GET /api/dashboard_export`. Every few seconds the dashboard (`sim_link.py`) asks it for new drops and bin levels and copies them into its own `echobin.db`. Turn on **Live mode** (on by default with the simulation) and every drop or bin-slider change in the simulation appears within a few seconds. FULL alerts (slider above 80%) and EMPTIED (back to 75% or lower) appear on the Bin alerts page.
+
+Everything shown is labelled **SIMULATED DATA**. The free online simulation sleeps after 15 minutes without visitors; the dashboard then says "simulation not reachable" until someone opens https://echobin.onrender.com and it wakes up (about a minute). When the simulation restarts, its data starts empty and the dashboard starts over too.
+
+Use it with the simulation on your own laptop:
+
+```bash
+python sim_demo/sim_server.py                       # terminal 1
+# Windows:  set ECHOBIN_SIM_URL=http://127.0.0.1:8765   and   set ECHOBIN_ADMIN_PASSWORD=...
+export ECHOBIN_SIM_URL=http://127.0.0.1:8765        # terminal 2
+export ECHOBIN_ADMIN_PASSWORD=choose-a-password
+python -m streamlit run dashboard/cloud_app.py
+```
+
+The public website cannot reach `127.0.0.1` on your laptop, so the website uses the online simulation and a laptop dashboard uses the laptop simulation.
+
+## Look and feel
+
+`theme.py` holds the light and dark colours, fonts and card styles for every page; `charts.py` holds the charts. The light/dark switch in the sidebar is remembered when you move between pages.
 
 ## Database
 
