@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin simulation - check that every recorded WAV in sim_demo/samples/<material>/
+3Rhythm Simulator - check that every recorded WAV in sim_demo/samples/<material>/
 still goes to the right bin (SIMULATION / DEMO TOOL).
 
 Uses the same classifier and the same model choice as sim_server.py

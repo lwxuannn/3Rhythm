@@ -1,5 +1,5 @@
 """
-EchoBin Telegram bot: tells the workers when a bin must be emptied.
+3Rhythm Telegram bot: tells the workers when a bin must be emptied.
 
 It runs inside `python echobin_host.py live` (see the two small changes in echobin_host.py).
 Python standard library only, nothing to install.
@@ -121,7 +121,7 @@ class WorkerNotifier:
                 del self.state[bin_name]
                 who = f" by {st['claimed_by']}" if st["claimed_by"] else ""
                 self._queue("EMPTIED", bin_name, percent,
-                            f"✅ EchoBin: the {bin_name.upper()} bin was emptied{who} "
+                            f"✅ 3Rhythm: the {bin_name.upper()} bin was emptied{who} "
                             f"(now {percent}%). Thank you!", False, st["claimed_by"] or "")
 
     # ------------------------------------------------------ message text
@@ -130,10 +130,10 @@ class WorkerNotifier:
 
     def _full_text(self, bin_name, percent):
         if bin_name == "reject":
-            return (f"🔴 EchoBin: the REJECT bin is {percent}% full.\n"
+            return (f"🔴 3Rhythm: the REJECT bin is {percent}% full.\n"
                     "Please empty it and check the items by hand: the sorter was not sure "
                     f"what they were.{self._where()}")
-        return (f"🔴 EchoBin: the {bin_name.upper()} bin is {percent}% full.\n"
+        return (f"🔴 3Rhythm: the {bin_name.upper()} bin is {percent}% full.\n"
                 f"Please empty it.{self._where()}")
 
     def _reminder_text(self, bin_name, percent, minutes):
@@ -143,7 +143,7 @@ class WorkerNotifier:
 
     def status_text(self):
         now = self.clock()
-        lines = ["EchoBin bins right now:"]
+        lines = ["3Rhythm bins right now:"]
         with self._lock:
             for name in BIN_ORDER:
                 reading = self.levels.get(name)
@@ -293,7 +293,7 @@ class WorkerNotifier:
         if command == "/status":
             self.send_text(self.status_text(), chat_id=chat)
         elif command in ("/start", "/help"):
-            self.send_text("EchoBin bot. I post here when a bin is full or emptied.\n"
+            self.send_text("3Rhythm bot. I post here when a bin is full or emptied.\n"
                            "/status shows how full every bin is.", chat_id=chat)
 
     def poll_once(self, wait=25):
@@ -344,7 +344,7 @@ def _cli(argv):
         if not n.enabled:
             print("Set ECHOBIN_TELEGRAM_BOT_TOKEN and ECHOBIN_TELEGRAM_CHAT_ID first.")
             return 1
-        ok = n.send_text("✅ EchoBin test message. Worker alerts are working.")
+        ok = n.send_text("✅ 3Rhythm test message. Worker alerts are working.")
         print("Sent." if ok else "Failed.")
         return 0 if ok else 1
     print("Usage: python echobin_telegram.py find-chat | test")

@@ -1,4 +1,4 @@
-# EchoBin sorting SIMULATION - online version (Hugging Face Docker Space, or any Docker host).
+# 3Rhythm Simulator (simulation only) - online version (Hugging Face Docker Space, or any Docker host).
 # Built from the folder that sim_demo/deploy/make_space.py creates. Production firmware,
 # echobin_host.py and the dashboard are not part of this image (only dashboard/echobin_db.py,
 # which the simulation uses to write its demo database).

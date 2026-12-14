@@ -1,4 +1,4 @@
-# EchoBin Telegram bot: setup for teammates
+# 3Rhythm Telegram bot: setup for teammates
 
 The bot sends a message to a Telegram group when a bin is full, reminds the workers until it is emptied, and says thank you when it is. Anyone in the group can type `/status` to see how full every bin is.
 
@@ -21,19 +21,19 @@ You do **not** need the hardware to try it.
 
 1. In Telegram, search for **@BotFather** and open the chat.
 2. Send `/newbot`.
-3. It asks for a name. Type `EchoBin Alerts`.
-4. It asks for a username. It must be unique and end in `bot`, for example `EchoBinAlertsBot`. If it is taken, add something, like `EchoBin_YourName_bot`.
+3. It asks for a name. Type `3Rhythm Alerts`.
+4. It asks for a username. It must be unique and end in `bot`, for example `ThreeRhythmAlertsBot`. If it is taken, add something, like `ThreeRhythm_YourName_bot`.
 5. BotFather replies with a **token** like `123456789:AAH...`. Copy it. Keep it private.
 
 ## Step 2: add the bot to the group
 
-1. Open the shared EchoBin group in Telegram (or make a new group with your teammates).
+1. Open the shared 3Rhythm group in Telegram (or make a new group with your teammates).
 2. Open the group's settings, choose **Add member**, search for your bot's username and add it.
 3. Send any message in the group, for example `hello`.
 
-## Step 3: open a terminal in the EchoBin folder
+## Step 3: open a terminal in the 3Rhythm folder
 
-1. Open the EchoBin folder in File Explorer.
+1. Open the 3Rhythm folder in File Explorer.
 2. Click the address bar at the top, type `cmd` and press Enter.
 3. A black window opens, already in that folder. Use this window for every command below.
 
@@ -49,7 +49,7 @@ python echobin_telegram.py find-chat
 It prints a line like:
 
 ```
--1001234567890    EchoBin team
+-1001234567890    3Rhythm team
 ```
 
 That number is the group's **chat ID**. Set it, then send a test message:
@@ -59,7 +59,7 @@ set ECHOBIN_TELEGRAM_CHAT_ID=-1001234567890
 python echobin_telegram.py test
 ```
 
-A message "EchoBin test message. Worker alerts are working." should appear in the group.
+A message "3Rhythm test message. Worker alerts are working." should appear in the group.
 
 ## Step 5: try the full demo (about 2 minutes)
 

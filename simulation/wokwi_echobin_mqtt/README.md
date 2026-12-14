@@ -18,7 +18,7 @@ Wokwi ESP32-S3 (this sketch): 40% reject rule → chute → doors open 3 s → c
 
 1. On wokwi.com, start a new **ESP32-S3** Arduino project. Replace `sketch.ino`, `diagram.json` and `libraries.txt` with the files in this folder (`libraries.txt` adds **PubSubClient**).
 2. Press Play. Wait until Serial shows `[SIM][MQTT] connected, listening on echobin/sim-19ec5b/cmd`.
-3. On the laptop, from the EchoBin folder, run:
+3. On the laptop, from the 3Rhythm folder, run:
    ```bash
    python sim_demo/sim_server.py --wokwi
    ```

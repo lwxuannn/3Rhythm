@@ -1,4 +1,4 @@
-# EchoBin sorting simulation (online demo)
+# 3Rhythm Simulator (online demo)
 
 **Everything on this page is a simulation.** No ESP32 or real bin is connected.
 

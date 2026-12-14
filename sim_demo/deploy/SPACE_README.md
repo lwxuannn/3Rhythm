@@ -1,5 +1,5 @@
 ---
-title: EchoBin Sorting Simulation
+title: 3Rhythm Simulator
 emoji: ♻️
 colorFrom: green
 colorTo: blue
@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-# EchoBin sorting simulation (online demo)
+# 3Rhythm Simulator (online demo)
 
 **Everything on this page is a simulation.** No ESP32 or real bin is connected.
 

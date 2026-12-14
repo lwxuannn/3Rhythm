@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin simulation - copy your latest simulator code into online_demo/ (the folder Render runs).
+3Rhythm Simulator - copy your latest simulator code into online_demo/ (the folder Render runs).
 
 Render deploys online_demo/ from the main branch. After you change anything in sim_demo/
 (or dashboard/echobin_db.py), run this, then commit and push to main:

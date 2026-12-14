@@ -1,5 +1,5 @@
 /*
- * EchoBin Wokwi simulation + MQTT bridge  (SIMULATION ONLY - does not replace esp32_echobin.ino)
+ * 3Rhythm Wokwi simulation + MQTT bridge  (SIMULATION ONLY - does not replace esp32_echobin.ino)
  *
  * Same as wokwi_echobin_sim/sketch.ino, plus: the simulated ESP32 joins
  * Wokwi-GUEST Wi-Fi and listens on a public MQTT broker. Each drop in the
@@ -426,7 +426,7 @@ void identifyServo(Servo &s, const char *name, uint8_t pin) {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.println("\n[SIM] EchoBin Wokwi simulation - SIMULATED DATA, not the real rig");
+  Serial.println("\n[SIM] 3Rhythm Wokwi simulation - SIMULATED DATA, not the real rig");
 
   pinMode(PIN_ALERT_LED, OUTPUT);
   analogReadResolution(12);

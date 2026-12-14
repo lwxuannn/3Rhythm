@@ -1,5 +1,5 @@
 /*
- * EchoBin Wokwi servo smoke test  (SIMULATION ONLY - not production firmware)
+ * 3Rhythm Wokwi servo smoke test  (SIMULATION ONLY - not production firmware)
  *
  * Moves ONE servo at a time with large, easy-to-see moves (90 -> 0 -> 180 -> 90)
  * so you can tell which servo icon is wired to which GPIO.
@@ -68,7 +68,7 @@ void moveAndReport(size_t i, int angle) {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.println("\n[SIM] EchoBin Wokwi servo smoke test");
+  Serial.println("\n[SIM] 3Rhythm Wokwi servo smoke test");
 
   for (size_t i = 0; i < SERVO_COUNT; ++i) {
     servoObjs[i].setPeriodHertz(50);

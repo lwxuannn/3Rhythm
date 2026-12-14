@@ -1,4 +1,4 @@
-# EchoBin simulation (Wokwi)
+# 3Rhythm simulation (Wokwi)
 
 **Simulation only.** Nothing here replaces `esp32_echobin/esp32_echobin.ino`,
 `echobin_host.py` or the dashboard. Everything printed by these sketches is
@@ -29,7 +29,7 @@ Servo pins used here (your current circuit):
 Servo V+ is wired to the ESP32 5V pin **only inside the simulator**. On the real
 rig, the three MG996R servos must use the separate 5 V supply with a common ground.
 
-## Step 2: EchoBin simulation (`wokwi_echobin_sim/`)
+## Step 2: 3Rhythm simulation (`wokwi_echobin_sim/`)
 
 Copy the three files into a new ESP32-S3 Wokwi project the same way and press Play.
 At boot each servo wiggles once so you can match the icons to their pins.

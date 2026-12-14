@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin simulation - put together the folder to upload to a Hugging Face Space
+3Rhythm Simulator - put together the folder to upload to a Hugging Face Space
 (or any Docker host). SIMULATION ONLY: copies a fixed list of files, so firmware,
 secrets.h, passwords, recordings and Telegram settings are never included.
 

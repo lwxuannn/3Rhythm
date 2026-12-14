@@ -1,5 +1,5 @@
 """
-EchoBin admin database (SQLite).
+3Rhythm admin database (SQLite).
 
 The laptop script (echobin_host.py) writes two CSV files while it runs:
     detections.csv   time, predicted, confidence, sent_to_bin

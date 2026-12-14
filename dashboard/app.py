@@ -1,5 +1,5 @@
 """
-EchoBin admin dashboard.
+3Rhythm Dashboard.
 
 Run from the repo root (the folder that holds detections.csv and bin_levels.csv):
 
@@ -7,7 +7,7 @@ Run from the repo root (the folder that holds detections.csv and bin_levels.csv)
 
 Optional: ECHOBIN_ADMIN_PASSWORD=<password> to use another password.
 Optional: ECHOBIN_DATA_DIR=<folder> to read the CSVs and keep echobin.db elsewhere.
-To show live data from the EchoBin simulator, run dashboard/cloud_app.py (see README).
+To show live data from the 3Rhythm Simulator, run dashboard/cloud_app.py (see README).
 """
 import html
 import os
@@ -41,7 +41,7 @@ PERIODS = {
     "All time": (None, "1D"),
 }
 
-DASHBOARD_TITLE = "EchoBin Admin Dashboard"
+DASHBOARD_TITLE = "3Rhythm Dashboard"
 st.set_page_config(page_title=DASHBOARD_TITLE, page_icon="♻️", layout="wide")
 theme.apply()
 theme.top_bar()
@@ -115,7 +115,7 @@ def recent_feed(conn, limit=6):
     rows = conn.execute("SELECT ts, predicted, confidence, sent_to_bin FROM detections "
                         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     if not rows:
-        st.caption("No drops yet. Drop an item in the EchoBin simulator and it appears here.")
+        st.caption("No drops yet. Drop an item in the 3Rhythm Simulator and it appears here.")
         return
     bc = theme.bin_colors()
     items = []
@@ -178,13 +178,13 @@ total_ever = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
 with main:
     if total_ever == 0 and not levels_now:
         if source:
-            st.info("**No drops yet.** Drop an item in the EchoBin simulator and move its "
+            st.info("**No drops yet.** Drop an item in the 3Rhythm Simulator and move its "
                     "bin-level sliders. With Live mode on, they appear here within one refresh.",
                     icon="🫙")
         else:
             st.info("No data yet. Start echobin_host.py in live mode (it writes detections.csv "
                     "and bin_levels.csv), or run dashboard/cloud_app.py to see live data from "
-                    "the EchoBin simulator.")
+                    "the 3Rhythm Simulator.")
 
     tab_overview, tab_bins, tab_review = st.tabs(["📊 Overview", "🗑️ Bin fullness",
                                                   "✅ Review & report"])
@@ -263,7 +263,7 @@ with main:
         bin_cards(levels_now)
         st.caption("Left to right as built. The dashed line is the 80% alert level. A bin only "
                    "shows a value once its distance sensor has been calibrated (CAL EMPTY and "
-                   "CAL FULL), or once its slider moves in the EchoBin simulator.")
+                   "CAL FULL), or once its slider moves in the 3Rhythm Simulator.")
 
         st.write("")
         left, right = st.columns([1.6, 1])
@@ -354,9 +354,9 @@ with main:
         st.subheader("Export")
         e1, e2 = st.columns(2)
         e1.download_button("Download drops (CSV)", db.detections(conn).to_csv(index=False).encode(),
-                           file_name="echobin_drops.csv", mime="text/csv")
+                           file_name="3rhythm_drops.csv", mime="text/csv")
         e2.download_button("Download bin levels (CSV)", db.levels(conn).to_csv(index=False).encode(),
-                           file_name="echobin_levels.csv", mime="text/csv")
+                           file_name="3rhythm_levels.csv", mime="text/csv")
 
 if live:
     time.sleep(every)

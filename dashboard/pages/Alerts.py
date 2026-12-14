@@ -19,7 +19,7 @@ from charts import echo_chart  # noqa: E402
 DATA_DIR = Path(os.environ.get("ECHOBIN_DATA_DIR", "."))
 ALERTS_CSV = DATA_DIR / "telegram_alerts.csv"
 
-st.set_page_config(page_title="EchoBin Alerts", page_icon="🔔", layout="wide")
+st.set_page_config(page_title="3Rhythm Alerts", page_icon="🔔", layout="wide")
 theme.apply()                      # same light / dark mode as the Dashboard page
 theme.top_bar()
 
@@ -47,7 +47,7 @@ if st.button("↻ Refresh alerts", key="refresh_alerts"):
 df = alert_stats.load(ALERTS_CSV)
 if df.empty:
     if src:
-        st.info("**No alerts yet.** Push a bin slider in the EchoBin simulator above 80%, "
+        st.info("**No alerts yet.** Push a bin slider in the 3Rhythm Simulator above 80%, "
                 "then press Refresh alerts.", icon="🔔")
     else:
         st.info("No alerts yet. They appear here once `echobin_host.py live` (or "
@@ -115,4 +115,4 @@ log = df.sort_values("time", ascending=False)[
 log["Source"] = log["Source"].replace("", "Telegram bot")
 st.dataframe(log, hide_index=True, use_container_width=True)
 st.download_button("Download alert log (CSV)", log.to_csv(index=False).encode(),
-                   file_name="echobin_alerts.csv", mime="text/csv")
+                   file_name="3rhythm_alerts.csv", mime="text/csv")

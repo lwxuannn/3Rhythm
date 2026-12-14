@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin simulation - make yamnet_embed_1s.tflite (run once; needs TensorFlow).
+3Rhythm Simulator - make yamnet_embed_1s.tflite (run once; needs TensorFlow).
 
 Takes the official YAMNet weights (storage.googleapis.com/audioset/yamnet.h5) and
 the official YAMNet Keras code (github.com/tensorflow/models, research/audioset/yamnet)

@@ -1,4 +1,4 @@
-# Render Blueprint for the EchoBin sorting SIMULATION (free web service).
+# Render Blueprint for the 3Rhythm Simulator (simulation only, free web service).
 services:
   - type: web
     name: echobin-sim-demo

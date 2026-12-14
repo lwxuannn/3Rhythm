@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>EchoBin – sorting simulation</title>
+<title>3Rhythm Simulator</title>
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -82,7 +82,7 @@
 </head>
 <body>
 <header>
-  <h1>EchoBin</h1><span class="tag">Listen to your waste – sorting flow demo</span>
+  <h1>3Rhythm Simulator</h1><span class="tag">Listen to your waste – sorting flow demo</span>
   <span class="simbanner">SIMULATION · recorded audio · animated mechanism · simulated sensors</span>
 </header>
 
@@ -362,7 +362,7 @@ function showAlert(bin, pct) {
   const t = new Date().toLocaleTimeString();
   $("noAlerts") && $("noAlerts").remove();
   $("alerts").insertAdjacentHTML("afterbegin", `<div><b>${t}</b> – ${bin.toUpperCase()} bin ${pct}% full (simulated level)</div>`);
-  $("toast").textContent = `📱 Telegram alert (simulated): EchoBin ${bin} bin is ${pct}% full`;
+  $("toast").textContent = `📱 Telegram alert (simulated): 3Rhythm ${bin} bin is ${pct}% full`;
   $("toast").classList.add("show");
   setTimeout(() => $("toast").classList.remove("show"), 4000);
   log(`FULL ALERT: ${bin} is at least ${FULL}% full (simulated)`, "#ff8a80");

@@ -1,4 +1,4 @@
-# EchoBin sorting simulation (online demo)
+# 3Rhythm Simulator (online demo)
 
 **Everything on this page is a simulation.** No ESP32 or real bin is connected.
 
@@ -10,5 +10,5 @@
 - Live mic uses the visitor's microphone (not the INMP441), so it can be less accurate. Recordings are deleted after classification.
 - The "Teach the AI" panel is off online so one visitor can't change the model for everybody.
 
-Made from the EchoBin repository with `python sim_demo/deploy/make_render.py`. Deployed on Render with `render.yaml`
+Made from the 3Rhythm repository with `python sim_demo/deploy/make_render.py`. Deployed on Render with `render.yaml`
 (free plan: sleeps after 15 minutes without visitors; the first visit after that takes about a minute).

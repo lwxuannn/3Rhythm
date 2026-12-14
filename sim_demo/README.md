@@ -1,4 +1,4 @@
-# EchoBin sorting simulation (for the demo video)
+# 3Rhythm Simulator (for the demo video)
 
 **Everything in this folder is a simulation.** It does not talk to the ESP32 and does not change the production firmware, `echobin_host.py` or the dashboard code.
 
@@ -28,7 +28,7 @@ Any length and sample rate works; the file is resampled to 16 kHz and the loudes
 
 ## 2. Run it
 
-From the EchoBin folder, with the same Python packages as `echobin_host.py live`:
+From the 3Rhythm folder, with the same Python packages as `echobin_host.py live`:
 
 ```bash
 python -m pip install numpy librosa joblib tensorflow tensorflow-hub scikit-learn==1.6.1 "setuptools<81"
@@ -78,7 +78,7 @@ TensorFlow Lite (`deploy/make_yamnet_tflite.py`), set with `ECHOBIN_YAMNET_TFLIT
 It gives the same confidences as the tfhub.dev YAMNet on all 12 samples; the whole
 server uses about 340 MB.
 
-**The live EchoBin simulator** (https://echobin.onrender.com) runs the `online_demo/` folder
+**The live 3Rhythm Simulator** (https://echobin.onrender.com) runs the `online_demo/` folder
 from the `main` branch, using `render.yaml` at the top of the repository. To change it:
 
 1. Edit the code here in `sim_demo/` and test it locally.
@@ -112,7 +112,7 @@ python sim_demo/check_samples.py --model model_v2.joblib
 
 ## 3. Show the dashboard updating
 
-In a second terminal, from the EchoBin folder:
+In a second terminal, from the 3Rhythm folder:
 
 ```bash
 # Windows:  set ECHOBIN_DATA_DIR=sim_demo\SIMULATED_DATA   and   set ECHOBIN_ADMIN_PASSWORD=...

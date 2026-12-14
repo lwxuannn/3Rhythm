@@ -1,5 +1,5 @@
 """
-Make FAKE EchoBin data so the dashboard can be tried before the hardware works.
+Make FAKE 3Rhythm data so the dashboard can be tried before the hardware works.
 
     python dashboard/make_demo_data.py --out demo_data --days 3
     ECHOBIN_DATA_DIR=demo_data ECHOBIN_ADMIN_PASSWORD=demo streamlit run dashboard/app.py

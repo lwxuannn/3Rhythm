@@ -1,5 +1,5 @@
 /*
- * EchoBin ESP32-S3 firmware
+ * 3Rhythm ESP32-S3 firmware
  *
  * Runtime flow:
  *   INMP441 audio -> laptop AI classifier -> SORT <bin> over UDP

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin - laptop side.
+3Rhythm - laptop side.
 
 Receives the microphone audio streamed by the ESP32 (UDP port 5005) and can:
 
@@ -363,7 +363,7 @@ def cmd_cmd(args):
 
 # --------------------------------------------------------------------- main
 def main():
-    p = argparse.ArgumentParser(description="EchoBin laptop side")
+    p = argparse.ArgumentParser(description="3Rhythm laptop side")
     sub = p.add_subparsers(dest="mode", required=True)
 
     sub.add_parser("monitor", help="show live sound level").set_defaults(func=cmd_monitor)

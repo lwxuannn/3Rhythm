@@ -1,5 +1,5 @@
 """
-EchoBin simulation - "Teach the model" retraining (SIMULATION / DEMO TOOL).
+3Rhythm Simulator - "Teach the model" retraining (SIMULATION / DEMO TOOL).
 
 Builds a NEW model from:
   * base clips:  the recorded WAVs in sim_demo/samples/<material>/ (phone

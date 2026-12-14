@@ -1,4 +1,4 @@
-# Python packages for the ONLINE EchoBin simulation (sim_demo/deploy/Dockerfile).
+# Python packages for the ONLINE 3Rhythm Simulator (sim_demo/deploy/Dockerfile).
 # Same packages as `echobin_host.py live`; CPU-only TensorFlow keeps the image smaller.
 numpy<2.2
 scipy

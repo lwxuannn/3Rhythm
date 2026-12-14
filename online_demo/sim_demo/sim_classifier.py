@@ -1,5 +1,5 @@
 """
-EchoBin simulation - classifier for recorded WAV files.
+3Rhythm Simulator - classifier for recorded WAV files.
 
 This is a copy of the feature code inside `echobin_host.py live`
 (features, yam_embed, predict, cut_clip). It is copied, not imported, because

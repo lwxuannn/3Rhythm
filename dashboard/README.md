@@ -1,9 +1,9 @@
-# EchoBin admin dashboard
+# 3Rhythm Dashboard
 
 For the admin only (not for users). Shows how well the sorter is doing and how full each bin is.
 
 > **Live dashboard:** https://echobin-ziwawdotjwcxkuzkahf4yu.streamlit.app/ (password: `demo`)
-> Live data from the EchoBin simulator (https://echobin.onrender.com). See "Website version" below.
+> Live data from the 3Rhythm Simulator (https://echobin.onrender.com). See "Website version" below.
 
 ## What it shows
 
@@ -32,16 +32,16 @@ The password is `demo` (shown on the login page). To use another one, set `ECHOB
 
 ## Try it before the hardware works
 
-Run the website version on your laptop with the EchoBin simulator (next section). It shows live data from the EchoBin simulator: drop an item there and it appears on the dashboard.
+Run the website version on your laptop with the 3Rhythm Simulator (next section). It shows live data from the 3Rhythm Simulator: drop an item there and it appears on the dashboard.
 
-## Website version (`cloud_app.py`): live data from the EchoBin simulator
+## Website version (`cloud_app.py`): live data from the 3Rhythm Simulator
 
 `cloud_app.py` is the entry file for Streamlit Community Cloud. It shows two pages in the sidebar: **Dashboard** (`app.py`) and **Bin alerts** (`pages/Alerts.py`).
 
 | Setting (app secret or environment variable) | Default | What it does |
 |---|---|---|
 | `ECHOBIN_ADMIN_PASSWORD` | `demo` | Admin password |
-| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the EchoBin simulator |
+| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the 3Rhythm Simulator |
 
 How the link works: the simulator (`sim_demo/sim_server.py`) has a read-only endpoint, `GET /api/dashboard_export`. On every refresh the dashboard (`sim_link.py`) asks it for the new drops, bin levels and alerts only, and copies them into its own `echobin.db`, so nothing is counted twice. With **Live mode** on (the default, in the Dashboard controls card) every drop or bin-slider change appears within one refresh.
 

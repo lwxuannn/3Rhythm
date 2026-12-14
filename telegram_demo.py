@@ -1,5 +1,5 @@
 """
-Demo of the EchoBin worker alerts, no hardware needed.
+Demo of the 3Rhythm worker alerts, no hardware needed.
 
 It pretends the glass bin fills up, stays full, then gets emptied, and sends the REAL
 Telegram messages to your group. The other bins sit at fixed levels so /status has

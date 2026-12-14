@@ -1,8 +1,8 @@
-# EchoBin
+# 3Rhythm
 
 **Listen to your waste.**
 
-EchoBin is a smart recycling bin for condo residents. You drop an item in, the bin works out what it is from the **sound of the impact**, and a swing chute sends it to the right bin: glass, metal, plastic, paper, or reject. An admin dashboard shows how well the sorter is doing and how full each bin is.
+3Rhythm is a smart recycling bin for condo residents. You drop an item in, the bin works out what it is from the **sound of the impact**, and a swing chute sends it to the right bin: glass, metal, plastic, paper, or reject. An admin dashboard shows how well the sorter is doing and how full each bin is.
 
 Built for a hackathon as an AIoT + machine learning project.
 
@@ -163,7 +163,7 @@ pip install -r dashboard/requirements.txt
 python -m streamlit run dashboard/app.py          # password: demo
 ```
 
-To see live data from the EchoBin simulator, see [dashboard/README.md](dashboard/README.md).
+To see live data from the 3Rhythm Simulator, see [dashboard/README.md](dashboard/README.md).
 
 ## Admin dashboard
 

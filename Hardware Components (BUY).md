@@ -1,4 +1,4 @@
-# EchoBin Hardware Purchase List
+# 3Rhythm Hardware Purchase List
 
 For Eddie | Tabletop recycling sorter
 

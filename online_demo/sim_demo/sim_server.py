@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin SIMULATION server (for the recorded demo video).
+3Rhythm SIMULATION server (for the recorded demo video).
 
 Runs on the laptop. Nothing here talks to the ESP32 and nothing in the
 production folders is changed.
@@ -13,7 +13,7 @@ production folders is changed.
     dashboard can show them (ECHOBIN_DATA_DIR=sim_demo/SIMULATED_DATA)
   * bin fill levels come from sliders on the page, not from real sensors
 
-Run from the EchoBin folder:
+Run from the 3Rhythm folder:
   python sim_demo/sim_server.py               # real model if installed
   python sim_demo/sim_server.py --scripted    # no AI, label = sample folder
   python sim_demo/sim_server.py --fresh       # start with empty demo data
@@ -515,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="EchoBin simulation server")
+    ap = argparse.ArgumentParser(description="3Rhythm Simulator server")
     ap.add_argument("--model", default=None,
                     help="model file (default: the one picked on the page, else model_v2.joblib)")
     ap.add_argument("--scripted", action="store_true", help="no AI: label = sample folder name")

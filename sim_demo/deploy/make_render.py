@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EchoBin simulation - put together the folder to deploy on Render (free web service).
+3Rhythm Simulator - put together the folder to deploy on Render (free web service).
 SIMULATION ONLY: copies a fixed list of files, so firmware, secrets.h, passwords,
 recordings and Telegram settings are never included.
 

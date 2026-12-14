@@ -470,7 +470,7 @@ def source_note():
     if not src:
         return
     link = html.escape(src["url"])
-    st.markdown(f'<div class="eb-source-note">Source: EchoBin simulator · '
+    st.markdown(f'<div class="eb-source-note">Source: 3Rhythm Simulator · '
                 f'<a href="{link}" target="_blank">{link}</a></div>', unsafe_allow_html=True)
     if not src.get("ok"):
         last = (f" Showing the last data received ({src['sim_time']} Malaysia time)."

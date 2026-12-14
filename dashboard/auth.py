@@ -29,13 +29,13 @@ def require_login(title, subtitle):
         with form:
             st.markdown('<h3 id="admin-sign-in">🔐 Admin sign-in</h3>', unsafe_allow_html=True)
             st.caption("Sign in to see live sorting results, bin levels and alerts from the "
-                       "EchoBin simulator.")
+                       "3Rhythm Simulator.")
             with st.form("login"):
                 entered = st.text_input("Admin password", type="password",
                                         placeholder="Enter the admin password")
                 go = st.form_submit_button("Sign in", use_container_width=True)
             note = (f"Demo password: <b>{DEFAULT_PASSWORD}</b>" if using_default
-                    else "For the EchoBin team only.")
+                    else "For the 3Rhythm team only.")
             st.markdown(f'<div class="eb-login-note">{note}</div>', unsafe_allow_html=True)
             if go:
                 if hmac.compare_digest(entered.strip().encode(), password.encode()):

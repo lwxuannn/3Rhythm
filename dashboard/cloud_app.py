@@ -1,7 +1,7 @@
 """
-EchoBin dashboard website (Streamlit Community Cloud).
+3Rhythm Dashboard website (Streamlit Community Cloud).
 
-Shows live data from the EchoBin simulator (sim_demo/sim_server.py) and runs the normal
+Shows live data from the 3Rhythm Simulator (sim_demo/sim_server.py) and runs the normal
 dashboard pages on top of it: "Dashboard" (app.py) and "Bin alerts" (pages/Alerts.py).
 It never shows made-up data: if the simulator is asleep it says so, keeps the last data it
 received and tries again on the next refresh.

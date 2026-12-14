@@ -1,5 +1,5 @@
 """
-Live link from the dashboard to the EchoBin simulator (sim_demo/sim_server.py).
+Live link from the dashboard to the 3Rhythm Simulator (sim_demo/sim_server.py).
 
 The website dashboard cannot read files on a laptop, so it asks the simulator for its data
 over HTTP (GET /api/dashboard_export) and copies only the NEW rows into its own echobin.db.
