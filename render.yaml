@@ -4,7 +4,7 @@ services:
     name: echobin-sim-demo
     runtime: python
     rootDir: online_demo
-    branch: claude/project-thread-hbfvgz
+    branch: main
     plan: free
     buildCommand: pip install -r requirements.txt && python sim_demo/check_samples.py
     startCommand: python sim_demo/sim_server.py --public

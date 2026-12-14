@@ -10,5 +10,6 @@
 - Live mic uses the visitor's microphone (not the INMP441), so it can be less accurate. Recordings are deleted after classification.
 - The "Teach the AI" panel is off online so one visitor can't change the model for everybody.
 
-Made from the EchoBin repository with `python sim_demo/deploy/make_render.py`. Deployed on Render with `render.yaml` at the top of the repository (branch `claude/project-thread-hbfvgz`, folder `online_demo/`)
+Deployed on Render with `render.yaml` at the top of the repository (branch `main`, folder `online_demo/`). Render redeploys by itself on every push to main.
+To update it: change the code in `sim_demo/`, run `python sim_demo/deploy/sync_online_demo.py`, then commit and push to main
 (free plan: sleeps after 15 minutes without visitors; the first visit after that takes about a minute).

@@ -78,6 +78,16 @@ TensorFlow Lite (`deploy/make_yamnet_tflite.py`), set with `ECHOBIN_YAMNET_TFLIT
 It gives the same confidences as the tfhub.dev YAMNet on all 12 samples; the whole
 server uses about 340 MB.
 
+**The live EchoBin simulator** (https://echobin.onrender.com) runs the `online_demo/` folder
+from the `main` branch, using `render.yaml` at the top of the repository. To change it:
+
+1. Edit the code here in `sim_demo/` and test it locally.
+2. `python sim_demo/deploy/sync_online_demo.py` copies the changed files into `online_demo/`
+   (`--check` only lists what is out of date).
+3. Commit and push to `main`. Render redeploys by itself in a few minutes.
+
+To make a separate copy in its own repository instead:
+
 1. `python sim_demo/deploy/make_render.py` makes `sim_demo/deploy/render_bundle/`
    with only the files the demo needs (no firmware, no `secrets.h`, no passwords,
    no recordings). The model picked on the page is the default online.
