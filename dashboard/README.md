@@ -23,16 +23,12 @@ For the admin only (not for users). Shows how well the sorter is doing and how f
 
 ```bash
 pip install -r dashboard/requirements.txt
-
-# Windows:  set ECHOBIN_ADMIN_PASSWORD=choose-a-password
-export ECHOBIN_ADMIN_PASSWORD=choose-a-password
-
-streamlit run dashboard/app.py
+streamlit run dashboard/app.py        # password: demo
 ```
 
 Run it from the folder where `echobin_host.py live` writes `detections.csv` and `bin_levels.csv`. The dashboard copies new rows into `echobin.db` (SQLite) every time the page refreshes, so nothing needs to change in the host script. Turn on **Live mode** in the sidebar to refresh automatically.
 
-The dashboard refuses to start without `ECHOBIN_ADMIN_PASSWORD`. This is basic protection for a demo on your own laptop or LAN, not for the open internet.
+The password is `demo` (shown on the login page). To use another one, set `ECHOBIN_ADMIN_PASSWORD` before starting Streamlit (on the website: an app secret with that name); the login page then stops showing the hint. This is basic protection for a demo, not real security.
 
 ## Try it before the hardware works
 
@@ -51,7 +47,7 @@ The demo data is fake. Keep it in its own folder.
 
 | Setting (app secret or environment variable) | Default | What it does |
 |---|---|---|
-| `ECHOBIN_ADMIN_PASSWORD` | none (required) | Admin password |
+| `ECHOBIN_ADMIN_PASSWORD` | `demo` | Admin password |
 | `ECHOBIN_DATA_SOURCE` | `simulation` | `simulation` = live data from the sorting simulation, `demo` = the old fake data |
 | `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the simulation server |
 
@@ -63,10 +59,9 @@ Use it with the simulation on your own laptop:
 
 ```bash
 python sim_demo/sim_server.py                       # terminal 1
-# Windows:  set ECHOBIN_SIM_URL=http://127.0.0.1:8765   and   set ECHOBIN_ADMIN_PASSWORD=...
+# Windows:  set ECHOBIN_SIM_URL=http://127.0.0.1:8765
 export ECHOBIN_SIM_URL=http://127.0.0.1:8765        # terminal 2
-export ECHOBIN_ADMIN_PASSWORD=choose-a-password
-python -m streamlit run dashboard/cloud_app.py
+python -m streamlit run dashboard/cloud_app.py      # password: demo
 ```
 
 The public website cannot reach `127.0.0.1` on your laptop, so the website uses the online simulation and a laptop dashboard uses the laptop simulation.

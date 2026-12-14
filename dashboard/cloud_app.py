@@ -11,15 +11,14 @@ Data sources (secret / environment variable ECHOBIN_DATA_SOURCE):
   demo                   the old FAKE demo data (3 days of made-up drops).
 
 Main file path to use when deploying:  dashboard/cloud_app.py
-Secrets to set in the app's settings:
+Secrets to set in the app's settings (optional; the password is "demo" without it):
     ECHOBIN_ADMIN_PASSWORD = "choose-a-password"
     ECHOBIN_SIM_URL = "https://echobin.onrender.com"      # optional
 
 To use it with the simulation on your own laptop:
     python sim_demo/sim_server.py                          (terminal 1)
     set ECHOBIN_SIM_URL=http://127.0.0.1:8765              (Windows, terminal 2)
-    set ECHOBIN_ADMIN_PASSWORD=choose-a-password
-    python -m streamlit run dashboard/cloud_app.py
+    python -m streamlit run dashboard/cloud_app.py         (password: demo)
 """
 import csv
 import html

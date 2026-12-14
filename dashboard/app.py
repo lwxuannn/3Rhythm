@@ -3,10 +3,9 @@ EchoBin admin dashboard.
 
 Run from the repo root (the folder that holds detections.csv and bin_levels.csv):
 
-    set ECHOBIN_ADMIN_PASSWORD=choose-a-password          (Windows)
-    export ECHOBIN_ADMIN_PASSWORD=choose-a-password       (Mac / Linux)
-    streamlit run dashboard/app.py
+    streamlit run dashboard/app.py        (password: demo)
 
+Optional: ECHOBIN_ADMIN_PASSWORD=<password> to use another password.
 Optional: ECHOBIN_DATA_DIR=<folder> to read the CSVs and keep echobin.db elsewhere.
 To show the sorting SIMULATION instead, run dashboard/cloud_app.py (see README).
 """
@@ -43,6 +42,7 @@ PERIODS = {
 }
 
 DASHBOARD_TITLE = "EchoBin Admin Dashboard"
+DEFAULT_PASSWORD = "demo"   # used when ECHOBIN_ADMIN_PASSWORD is not set
 st.set_page_config(page_title=DASHBOARD_TITLE, page_icon="♻️", layout="wide")
 theme.apply()
 C = theme.colors()
@@ -51,14 +51,12 @@ dark_mode = theme.is_dark()
 
 # -------------------------------------------------------------------- login
 def require_login():
-    password = os.environ.get("ECHOBIN_ADMIN_PASSWORD")
-    if not password:
-        theme.hero(DASHBOARD_TITLE, "Smart waste sorting · admin view")
-        st.error("No admin password is set, so the dashboard is locked.")
-        st.code("set ECHOBIN_ADMIN_PASSWORD=choose-a-password      (Windows)\n"
-                "export ECHOBIN_ADMIN_PASSWORD=choose-a-password   (Mac / Linux)")
-        st.caption("Set it in the same terminal, then run the dashboard again.")
-        st.stop()
+    # The demo password is "demo" unless ECHOBIN_ADMIN_PASSWORD (or the website's
+    # secret of the same name) sets another one.
+    password = os.environ.get("ECHOBIN_ADMIN_PASSWORD", "").strip().strip('"').strip("'")
+    using_default = not password
+    if using_default:
+        password = DEFAULT_PASSWORD
     if st.session_state.get("signed_in"):
         return
     theme.hero(DASHBOARD_TITLE, "Smart waste sorting · admin view", theme.source_pills())
@@ -71,10 +69,11 @@ def require_login():
             entered = st.text_input("Admin password", type="password",
                                     placeholder="Enter the admin password")
             go = st.form_submit_button("Sign in", use_container_width=True)
-        st.markdown('<div class="eb-login-note">For the EchoBin team only.</div>',
-                    unsafe_allow_html=True)
+        note = (f'Demo password: <b>{DEFAULT_PASSWORD}</b>' if using_default
+                else "For the EchoBin team only.")
+        st.markdown(f'<div class="eb-login-note">{note}</div>', unsafe_allow_html=True)
         if go:
-            if hmac.compare_digest(entered.encode(), password.encode()):
+            if hmac.compare_digest(entered.strip().encode(), password.encode()):
                 st.session_state["signed_in"] = True
                 st.rerun()
             time.sleep(1)                       # slow down password guessing
