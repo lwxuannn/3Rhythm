@@ -113,6 +113,8 @@ python -m streamlit run dashboard/app.py
 
 Tick **Live mode** in the sidebar. Every drop and every slider change appears there within the refresh time. The sidebar shows the data folder `…/SIMULATED_DATA`.
 
+The website dashboard (`dashboard/cloud_app.py`) reads the same data over HTTP instead, from the read-only endpoint `GET /api/dashboard_export` (simulated drops, bin levels and FULL alerts only; no recordings). See "Website version" in `dashboard/README.md`.
+
 ## What the page does for one drop
 
 It follows the firmware state machine in `esp32_echobin.ino`:

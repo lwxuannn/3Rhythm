@@ -178,6 +178,63 @@ def send_to_wokwi(result):
     return {"sent": False, "line": line, "error": str(last_exc)}
 
 
+EXPORT_MAX_ROWS = 20000          # per list, so one request stays small
+
+
+def session_id():
+    """Changes whenever SIMULATED_DATA starts empty (--fresh, or a new online server),
+    so a website dashboard knows to throw away the old simulated history."""
+    f = DATA_DIR / "session_id.txt"
+    if not f.exists():
+        DATA_DIR.mkdir(exist_ok=True)
+        f.write_text(time.strftime("%Y%m%d%H%M%S") + f"-{os.getpid()}")
+    return f.read_text().strip()
+
+
+def _csv_rows(path, skip):
+    if not path.exists():
+        return 0, []
+    with open(path, newline="", encoding="utf-8", errors="replace") as f:
+        rows = list(csv.reader(f))[1:]               # first line is the header
+    return len(rows), rows[skip:skip + EXPORT_MAX_ROWS]
+
+
+def dashboard_export(query):
+    """Read-only copy of the SIMULATED data for a dashboard that runs somewhere else
+    (for example the Streamlit website). Pass the counts you already have to get only
+    the new rows: ?det=<rows>&lvl=<rows>&lvl_id=<last database id>."""
+    from urllib.parse import parse_qs
+
+    def num(name):
+        try:
+            return max(0, int(parse_qs(query).get(name, ["0"])[0]))
+        except ValueError:
+            return 0
+
+    with lock:
+        det_total, det = _csv_rows(DET_CSV, num("det"))
+        lvl_total, lvl = _csv_rows(LEV_CSV, num("lvl"))
+        lvl_db, last_id = [], num("lvl_id")
+        if DB_PATH.exists():
+            import sqlite3
+            conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+            try:
+                lvl_db = conn.execute(
+                    "SELECT id, ts, kind, bin, percent, distance_mm FROM bin_levels "
+                    "WHERE id > ? ORDER BY id LIMIT ?", (last_id, EXPORT_MAX_ROWS)).fetchall()
+            except sqlite3.Error:
+                lvl_db = []
+            finally:
+                conn.close()
+    return {"simulated": True, "session": session_id(), "server_time": time.strftime(TS),
+            "mode": state["classifier"].mode, "telegram": state["telegram"],
+            "full_alert": FULL_ALERT_PERCENT, "full_reset": FULL_ALERT_RESET_PERCENT,
+            "conf_min": CONF_MIN,
+            "detections": det, "detections_total": det_total,
+            "levels_csv": lvl, "levels_csv_total": lvl_total,
+            "levels_db": [list(r) for r in lvl_db]}
+
+
 def append_row(path, header, row):
     new = not path.exists()
     with open(path, "a", newline="", encoding="utf-8") as f:
@@ -270,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/train_counts":
             return self._json({"counts": sim_trainer.counts(), "min": sim_trainer.MIN_PER_CLASS,
                                "good": sim_trainer.GOOD_PER_CLASS})
+        if path == "/api/dashboard_export":       # read-only, for the website dashboard
+            return self._json(dashboard_export(self.path.partition("?")[2]))
         if path == "/api/models":
             clf = state["classifier"]
             if clf.mode != "model":
