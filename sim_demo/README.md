@@ -51,6 +51,55 @@ Options:
 
 If the model can't load (missing package, no internet for YAMNet), the server prints why and **falls back to SCRIPTED mode**. Check the badge on the page before recording: green **REAL MODEL ON LAPTOP** means the AI really ran.
 
+## 2b. Run it online (public link for the demo video)
+
+The same page can run on a free hosting service, so it opens from any browser at an
+`https://` link and your laptop doesn't need to stay on. Nothing changes in how a
+drop works: the same model classifies the same WAVs on the server.
+
+What is different online (`--public`, or `ECHOBIN_PUBLIC=1`):
+
+| | Laptop | Online |
+|---|---|---|
+| Listens on | 127.0.0.1:8765 | 0.0.0.0, port from `PORT` |
+| Badge | REAL MODEL ON LAPTOP | REAL MODEL ON SERVER |
+| Live mic | your laptop mic, recordings kept in `live_recordings/` | the visitor's mic, recording deleted after it is classified |
+| Teach the AI panel | on | off (a visitor would change the model for everybody); set `ECHOBIN_ALLOW_TEACH=1` to turn it on |
+| Admin dashboard link | http://localhost:8501 | hidden, or set `ECHOBIN_DASHBOARD_URL` |
+| Telegram / Wokwi | only with `--telegram` / `--wokwi` | same |
+
+Demo data written online is lost when the server restarts.
+
+### Render (free web service)
+
+A free host has about 512 MB of memory, too little for TensorFlow. So online, YAMNet
+runs from `deploy/render/yamnet_embed_1s.tflite`: the same YAMNet weights converted to
+TensorFlow Lite (`deploy/make_yamnet_tflite.py`), set with `ECHOBIN_YAMNET_TFLITE`.
+It gives the same confidences as the tfhub.dev YAMNet on all 12 samples; the whole
+server uses about 340 MB.
+
+1. `python sim_demo/deploy/make_render.py` makes `sim_demo/deploy/render_bundle/`
+   with only the files the demo needs (no firmware, no `secrets.h`, no passwords,
+   no recordings). The model picked on the page is the default online.
+2. Push that folder to its own GitHub repository (it can be private).
+3. On render.com: **New** → **Blueprint** → pick that repository → **Apply**.
+   `render.yaml` sets everything (free plan, start command, `--public`).
+4. Every build runs `check_samples.py`; if any sample WAV would go to the wrong bin,
+   the deploy fails and the old version stays online.
+
+The free plan sleeps after 15 minutes without visitors; the first visit after that
+takes about a minute. Open the page once before recording.
+
+(`deploy/Dockerfile` and `deploy/make_space.py` are for a Docker host such as a
+Hugging Face Docker Space, which is no longer free for new Spaces.)
+
+### Check the samples on your laptop
+
+```bash
+python sim_demo/check_samples.py              # model picked on the page
+python sim_demo/check_samples.py --model model_v2.joblib
+```
+
 ## 3. Show the dashboard updating
 
 In a second terminal, from the EchoBin folder:
@@ -86,7 +135,9 @@ Note: the production firmware `esp32_echobin.ino` and the main README currently 
 ## Files
 
 ```
-sim_server.py      local web server: classify WAVs, write SIMULATED_DATA CSVs
+sim_server.py      web server: classify WAVs, write SIMULATED_DATA CSVs (--public for online)
+check_samples.py   checks every sample WAV still goes to the right bin
+deploy/            online version: make_render.py + render/ (Render), Dockerfile + make_space.py (Docker hosts)
 sim_classifier.py  copy of the feature code in echobin_host.py live (keep in sync)
 index.html         the animation page
 samples/           your WAV files, one folder per material

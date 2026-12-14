@@ -1,0 +1,11 @@
+# Python packages for the ONLINE EchoBin simulation (sim_demo/deploy/Dockerfile).
+# Same packages as `echobin_host.py live`; CPU-only TensorFlow keeps the image smaller.
+numpy<2.2
+scipy
+librosa==0.11.0
+joblib
+pandas>=2.0               # dashboard/echobin_db.py, used to write the demo database
+scikit-learn==1.6.1        # model_v2.joblib was saved with 1.6.1
+tensorflow-cpu==2.19.0
+tensorflow-hub==0.16.1
+setuptools<81              # tensorflow-hub still imports pkg_resources

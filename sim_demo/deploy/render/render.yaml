@@ -1,0 +1,16 @@
+# Render Blueprint for the EchoBin sorting SIMULATION (free web service).
+services:
+  - type: web
+    name: echobin-sim-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python sim_demo/check_samples.py
+    startCommand: python sim_demo/sim_server.py --public
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ECHOBIN_PUBLIC
+        value: "1"
+      - key: ECHOBIN_YAMNET_TFLITE
+        value: yamnet/yamnet_embed_1s.tflite

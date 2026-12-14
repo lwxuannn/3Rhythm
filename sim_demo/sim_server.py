@@ -20,6 +20,14 @@ Run from the EchoBin folder:
   python sim_demo/sim_server.py --telegram    # also send real Telegram alerts
   python sim_demo/sim_server.py --wokwi       # also send each result to the Wokwi sketch
                                               # (simulation/wokwi_echobin_mqtt) over public MQTT
+  python sim_demo/sim_server.py --public      # ONLINE mode, for hosting at a public URL
+                                              # (see "Run it online" in sim_demo/README.md)
+
+--public (or ECHOBIN_PUBLIC=1) listens on all network interfaces (0.0.0.0) and the
+PORT the host gives, opens no browser, does not keep visitors' microphone recordings,
+and turns the "Teach the model" panel off (a visitor would change the model for
+everybody) unless ECHOBIN_ALLOW_TEACH=1. Telegram and Wokwi stay off unless their
+flags are passed. Everything a drop does is the same as on the laptop.
 
 "Teach the model" (page panel 6): record labelled live-mic drops into
 sim_demo/training_live/<material>/, press Retrain, and a NEW model is saved in
@@ -29,6 +37,7 @@ page is remembered in sim_demo/models/active_model.txt.
 import argparse
 import csv
 import json
+import os
 import shutil
 import socket
 import sys
@@ -112,7 +121,13 @@ def level_heartbeat():
 
 lock = threading.Lock()
 state = {"last_pct": {}, "classifier": None, "reason": "", "alert_armed": {b: True for b in BINS},
-         "telegram": False, "wokwi": False, "topic": MQTT_TOPIC, "mqtt_host": MQTT_HOST}
+         "telegram": False, "wokwi": False, "topic": MQTT_TOPIC, "mqtt_host": MQTT_HOST,
+         "public": False, "teach": True, "dashboard_url": "http://localhost:8501"}
+MAX_UPLOAD = 10_000_000          # bytes; a 1.4 s live-mic WAV is about 0.13 MB
+
+
+def env_on(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 # ------------------------------------------------------------ MQTT (stdlib)
@@ -229,17 +244,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length", 0) or 0)
+        if n > 100_000:
+            raise ValueError("body too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
     def do_GET(self):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self._file(HERE / "index.html", "text/html; charset=utf-8")
+        if path == "/healthz":                    # for the hosting service's health check
+            return self._json({"ok": True})
         if path == "/api/status":
             clf = state["classifier"]
             return self._json({"mode": clf.mode, "reason": state["reason"],
+                               "public": state["public"], "teach": state["teach"],
+                               "dashboard_url": state["dashboard_url"],
                                "model": clf.model_path.name if clf.mode == "model" else None,
-                               "conf_min": CONF_MIN, "data_dir": str(DATA_DIR),
+                               "conf_min": CONF_MIN,
+                               "data_dir": "sim_demo/SIMULATED_DATA" if state["public"] else str(DATA_DIR),
                                "full_alert": FULL_ALERT_PERCENT,
                                "telegram": state["telegram"],
                                "wokwi": state["wokwi"], "topic": state["topic"]})
@@ -285,12 +307,21 @@ class Handler(BaseHTTPRequestHandler):
         # Live microphone drop: the browser sends a short WAV of a real impact.
         if self.path == "/api/classify_live":
             n = int(self.headers.get("Content-Length", 0) or 0)
-            if n <= 44 or n > 10_000_000:
+            if n <= 44 or n > MAX_UPLOAD:
                 return self._json({"error": "empty or too large recording"}, 400)
             LIVE_DIR.mkdir(exist_ok=True)
-            p = LIVE_DIR / f"live_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+            p = LIVE_DIR / f"live_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}.wav"
             p.write_bytes(self.rfile.read(n))
-            return self._classify_and_reply(p, "", f"live/{p.name}", "live mic")
+            try:
+                return self._classify_and_reply(p, "", f"live/{p.name}", "live mic")
+            finally:
+                if state["public"]:               # online: don't keep visitors' recordings
+                    p.unlink(missing_ok=True)
+
+        # Online without ECHOBIN_ALLOW_TEACH: one visitor must not change the model for all
+        if not state["teach"] and self.path.split("?")[0] in (
+                "/api/train_sample", "/api/train_undo", "/api/retrain", "/api/use_model"):
+            return self._json({"ok": False, "error": "Teaching is turned off in the online demo."}, 403)
 
         # Teach mode: a labelled live-mic drop, saved for retraining (not classified)
         if self.path.startswith("/api/train_sample"):
@@ -299,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", 0) or 0)
             if label not in sim_trainer.MATERIALS:
                 return self._json({"error": "unknown material"}, 400)
-            if n <= 44 or n > 10_000_000:
+            if n <= 44 or n > MAX_UPLOAD:
                 return self._json({"error": "empty or too large recording"}, 400)
             d = sim_trainer.LIVE_TRAIN_DIR / label
             d.mkdir(parents=True, exist_ok=True)
@@ -405,9 +436,18 @@ def main():
                     help="send each result to the Wokwi sketch over public MQTT")
     ap.add_argument("--topic", default=MQTT_TOPIC, help="MQTT topic (must match the sketch)")
     ap.add_argument("--mqtt-host", default=MQTT_HOST)
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--public", action="store_true", default=env_on("ECHOBIN_PUBLIC"),
+                    help="online mode for a public URL (also ECHOBIN_PUBLIC=1)")
+    ap.add_argument("--host", default=os.environ.get("ECHOBIN_HOST"),
+                    help="address to listen on (default 127.0.0.1, or 0.0.0.0 with --public)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
+    host = args.host or ("0.0.0.0" if args.public else "127.0.0.1")
+    state["public"] = args.public
+    state["teach"] = (not args.public) or env_on("ECHOBIN_ALLOW_TEACH")
+    state["dashboard_url"] = os.environ.get("ECHOBIN_DASHBOARD_URL",
+                                            "" if args.public else "http://localhost:8501")
 
     if args.fresh and DATA_DIR.exists():
         backup = HERE / f"SIMULATED_DATA_old_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -439,11 +479,14 @@ def main():
     print(f"WAV samples found: {n}  (put them in {SAMPLES}/<glass|metal|paper|plastic>/)")
     print(f"Simulated data folder for the dashboard: {DATA_DIR}")
 
+    if args.public:
+        print(f"ONLINE mode: listening on {host}:{args.port}. Teach panel: "
+              f"{'ON' if state['teach'] else 'OFF'}. Visitors' mic recordings are not kept.")
     url = f"http://127.0.0.1:{args.port}"
     threading.Thread(target=level_heartbeat, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    srv = ThreadingHTTPServer((host, args.port), Handler)
     print(f"\nOpen {url}   (Ctrl+C to stop)")
-    if not args.no_browser:
+    if not args.no_browser and not args.public:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()

@@ -20,3 +20,7 @@ sim_demo/models/
 sim_demo/backup_before_*/
 sim_demo/*_log.txt
 sim_demo/*_err.txt
+
+# Online demo upload folder (made by sim_demo/deploy/make_space.py)
+sim_demo/deploy/space/
+sim_demo/deploy/render_bundle/

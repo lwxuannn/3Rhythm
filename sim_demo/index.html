@@ -209,8 +209,8 @@
         <div><b id="stReject">0 %</b><span class="small">reject rate</span></div>
         <div><b id="stAlerts">0</b><span class="small">alerts</span></div>
       </div>
-      <div class="small" style="margin-top:8px">Also written to <code>sim_demo/SIMULATED_DATA/</code> for the
-        <a href="http://localhost:8501" target="_blank">admin dashboard</a>.</div>
+      <div class="small" style="margin-top:8px" id="dataNote">Also written to <code>sim_demo/SIMULATED_DATA/</code><span id="dashNote"> for the
+        <a id="dashLink" href="http://localhost:8501" target="_blank">admin dashboard</a></span>.</div>
     </div>
   </div>
 
@@ -480,7 +480,7 @@ async function dropItem(sampleName, live) {
   if (!live) setTimeout(() => play(audio, impact), Math.max(0, 450 - PRE_ROLL * 1000));
   await tween({ x: 300, y: 30 }, { x: 300, y: 138 }, 450);
   $("waves").setAttribute("opacity", 1);
-  log(live ? "LIVE MIC: real impact recorded by the laptop microphone – sending it to the model"
+  log(live ? "LIVE MIC: real impact recorded by " + (status.public ? "your" : "the laptop") + " microphone – sending it to the model"
            : "Impact detected on acrylic boards – capturing 1 s clip", live ? "#ffa657" : undefined);
   $("sceneMsg").textContent = "Listening… classifying the impact sound";
 
@@ -507,7 +507,7 @@ async function dropItem(sampleName, live) {
     : `→ <b style="color:${COLORS[bin]}">${bin.toUpperCase()} bin</b>`;
   drawProbs(r.probs, label);
   log(`${r.mode === "model" ? "AI" : "SCRIPTED"}: ${label.toUpperCase()} (${Math.round(conf * 100)}%) -> SORT ${bin}` +
-      (r.mode === "model" ? `   [${r.seconds}s on laptop]` : "   [no AI – label from folder name]"),
+      (r.mode === "model" ? `   [${r.seconds}s on ${status.public ? "server" : "laptop"}]` : "   [no AI – label from folder name]"),
       r.mode === "model" ? "#7ee787" : "#d2a8ff");
   if (r.wokwi) log(r.wokwi.sent ? `Sent to Wokwi over MQTT: ${r.wokwi.line}`
                                 : `Wokwi bridge FAILED (${r.wokwi.error}) – type it in Wokwi instead: ${r.wokwi.line}`,
@@ -564,10 +564,14 @@ async function init() {
     return;
   }
   const ai = status.mode === "model";
+  const where = status.public ? "the demo server" : "this laptop";
   $("aiBadge").className = "badge " + (ai ? "b-ai" : "b-script");
-  $("aiBadge").textContent = ai ? "REAL MODEL ON LAPTOP" : "SCRIPTED – NO AI";
+  $("aiBadge").textContent = ai ? (status.public ? "REAL MODEL ON SERVER" : "REAL MODEL ON LAPTOP") : "SCRIPTED – NO AI";
+  if (status.dashboard_url) $("dashLink").href = status.dashboard_url;
+  else $("dashNote").style.display = "none";
+  if (status.public) $("dataNote").insertAdjacentHTML("afterbegin", "Online demo. ");
   $("mode").innerHTML = ai
-    ? `Classifier: <b style="color:var(--ok)"><span id="modelName">${status.model}</span> + YAMNet</b>, running on this laptop.`
+    ? `Classifier: <b style="color:var(--ok)"><span id="modelName">${status.model}</span> + YAMNet</b>, running on ${where}.`
     : `Classifier: <b style="color:#d2a8ff">SCRIPTED</b> – no AI is running; the label comes from the sample's folder. <br>(${status.reason})`;
 
   const samples = await (await fetch("/api/samples")).json();
@@ -583,7 +587,7 @@ async function init() {
     $("mode").insertAdjacentHTML("beforeend", `<br>Wokwi bridge: <b style="color:#79c0ff">ON</b> (MQTT topic <code>${status.topic}</code>)`);
     log(`Wokwi bridge ON – each result is also sent to the Wokwi ESP32-S3 (topic ${status.topic})`, "#79c0ff");
   }
-  if (ai) { loadCounts(); loadModels(); }
+  if (ai && status.teach !== false) { loadCounts(); loadModels(); }
   else $("teachPanel").style.display = "none";
   sendLevels();
   setInterval(sendLevels, 5000);   // like the firmware's LEVEL report every 5 s
