@@ -45,9 +45,16 @@ def _read_state(folder):
         return {}
 
 
+INCREMENTAL = ("detections", "events", "bin_levels", "review_log")
+SNAPSHOT = ("alerts", "notifications", "collections", "bin_state", "heartbeats")
+TIME_COLUMNS = {"ts", "reviewed_at", "opened_ts", "acknowledged_ts", "started_ts", "resolved_ts",
+                "delivered_ts", "completed_ts", "prev_ts", "last_emptied_ts", "updated_ts"}
+
+
 def _fetch(url, state):
     query = (f"det={state.get('det', 0)}&lvl={state.get('lvl', 0)}"
-             f"&lvl_id={state.get('lvl_id', 0)}")
+             f"&lvl_id={state.get('lvl_id', 0)}&want=tables"
+             + "".join(f"&{t}_id={state.get(t + '_id', 0)}" for t in INCREMENTAL))
     req = urllib.request.Request(f"{url.rstrip('/')}/api/dashboard_export?{query}",
                                  headers={"User-Agent": "echobin-dashboard"})
     with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
@@ -126,6 +133,66 @@ def _write_alert_log(conn, folder, data, shift):
     tmp.replace(folder / ALERTS_CSV)
 
 
+def _copy_tables(conn, tables, shift):
+    """New simulators send every table of the shared database. Incremental tables keep the
+    simulator's ids (INSERT OR IGNORE, so a review saved here is never overwritten); the
+    small snapshot tables are replaced. Times move to Malaysia time like everything else."""
+    last = {}
+    for name in INCREMENTAL + SNAPSHOT:
+        block = tables.get(name)
+        if not block:
+            continue
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({name})")}
+        cols = [c for c in block["columns"] if c in have]
+        idx = [block["columns"].index(c) for c in cols]
+        rows = []
+        for raw in block["rows"]:
+            row = [raw[i] for i in idx]
+            for j, c in enumerate(cols):
+                if c in TIME_COLUMNS and isinstance(row[j], str) and row[j]:
+                    try:
+                        row[j] = _shift(row[j], shift)
+                    except ValueError:
+                        pass
+            rows.append(row)
+        if name in SNAPSHOT:
+            conn.execute(f"DELETE FROM {name}")
+        marks = ",".join("?" * len(cols))
+        conn.executemany(f"INSERT OR IGNORE INTO {name}({', '.join(cols)}) VALUES({marks})", rows)
+        if name in INCREMENTAL and block["rows"] and "id" in block["columns"]:
+            last[name] = block["rows"][-1][block["columns"].index("id")]
+    return last
+
+
+def admin_action(url, alert_id, action, by):
+    """Acknowledge, start emptying or resolve an alert on the simulator, which owns the
+    alert and its Telegram bot. Needs ECHOBIN_ADMIN_API_KEY set on both sides.
+    Returns (ok, message)."""
+    import os
+    key = os.environ.get("ECHOBIN_ADMIN_API_KEY", "").strip()
+    if not key:
+        return False, ("Alert actions on the website need ECHOBIN_ADMIN_API_KEY in the app's "
+                       "secrets and on the simulator.")
+    body = json.dumps({"alert_id": int(alert_id), "action": action, "by": by,
+                       "key": key}).encode()
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/admin/alert", data=body, method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": "echobin-dashboard"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+            reply = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            reply = json.loads(exc.read().decode("utf-8"))
+        except ValueError:
+            reply = {"ok": False, "error": f"HTTP {exc.code}"}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, f"The simulator could not be reached ({type(exc).__name__})."
+    with _lock:
+        _last["at"] = 0.0                       # show the change at the next refresh
+    return bool(reply.get("ok")), reply.get("message") or reply.get("error") or ""
+
+
 def _describe(exc):
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code == 404:
@@ -159,21 +226,30 @@ def sync(url, folder):
             if data.get("session") != state.get("session"):
                 # New simulator run (fresh data or the online server restarted):
                 # start the dashboard's copy from scratch so nothing is counted twice.
-                (folder / "echobin.db").unlink(missing_ok=True)
+                for name in ("echobin.db", "echobin.db-wal", "echobin.db-shm"):
+                    (folder / name).unlink(missing_ok=True)
                 state = {"session": data.get("session")}
                 data = _fetch(url, state)
             shift = _to_myt_shift(data)
-            det = [r for r in (_clean_detection(x, shift) for x in data["detections"]) if r]
-            lvl_rows = [x[1:] for x in data["levels_db"]] + data["levels_csv"]
-            lvl = sorted((r for r in (_clean_level(x, shift) for x in lvl_rows) if r),
-                         key=lambda r: r[0])
+            tables = data.get("tables")
             conn = db.connect(folder / "echobin.db")
             try:
-                with conn:
-                    conn.executemany("INSERT INTO detections(ts, predicted, confidence, "
-                                     "sent_to_bin) VALUES(?,?,?,?)", det)
-                    conn.executemany("INSERT INTO bin_levels(ts, kind, bin, percent, "
-                                     "distance_mm) VALUES(?,?,?,?,?)", lvl)
+                if tables:                              # simulator with the shared services
+                    with conn:
+                        last = _copy_tables(conn, tables, shift)
+                    state.update({f"{t}_id": i for t, i in last.items()})
+                    det = tables.get("detections", {}).get("rows", [])
+                    lvl = tables.get("bin_levels", {}).get("rows", [])
+                else:                                   # older simulator: the CSV rows
+                    det = [r for r in (_clean_detection(x, shift) for x in data["detections"]) if r]
+                    lvl_rows = [x[1:] for x in data["levels_db"]] + data["levels_csv"]
+                    lvl = sorted((r for r in (_clean_level(x, shift) for x in lvl_rows) if r),
+                                 key=lambda r: r[0])
+                    with conn:
+                        conn.executemany("INSERT INTO detections(ts, predicted, confidence, "
+                                         "sent_to_bin) VALUES(?,?,?,?)", det)
+                        conn.executemany("INSERT INTO bin_levels(ts, kind, bin, percent, "
+                                         "distance_mm) VALUES(?,?,?,?,?)", lvl)
                 _write_alert_log(conn, folder, data, shift)
             finally:
                 conn.close()
@@ -183,9 +259,13 @@ def sync(url, folder):
                 state["lvl_id"] = data["levels_db"][-1][0]
             state["sim_time"] = _shift(data["server_time"], shift)
             state["telegram"] = bool(data.get("telegram"))
+            state["admin_actions"] = bool(data.get("admin_actions"))
+            state["shared_services"] = bool(tables)
             (folder / STATE_FILE).write_text(json.dumps(state))
             status.update(ok=True, state="live", new_drops=len(det), new_levels=len(lvl),
-                          sim_time=state["sim_time"], telegram=state["telegram"])
+                          sim_time=state["sim_time"], telegram=state["telegram"],
+                          admin_actions=state["admin_actions"],
+                          shared_services=state["shared_services"])
         except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as exc:
             status["state"], status["message"] = _describe(exc)
         _last.update(at=time.time(), status=status)

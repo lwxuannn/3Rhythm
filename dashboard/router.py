@@ -4,7 +4,7 @@ Pages and navigation, shared by app.py (laptop) and cloud_app.py (website).
     /             Home          public
     /Login        Sign in       public
     /Dashboard    Overview      admin only, like everything below
-    /Bins         /Review       /Performance       /Alerts       /System
+    /Bins   /Review   /History   /Performance   /Alerts   /System   /Reports
 
 Every admin page also checks the sign-in itself (auth.require_login), so typing its
 address does not get around the password. The folder is called app_pages because Streamlit
@@ -24,9 +24,11 @@ MENU = {
     "Monitor": [(auth.DASHBOARD_PAGE, "Overview", ":material/space_dashboard:"),
                 (auth.BINS_PAGE, "Bins", ":material/delete:")],
     "Sorting quality": [(auth.REVIEW_PAGE, "Review", ":material/fact_check:"),
+                        (auth.HISTORY_PAGE, "History", ":material/history:"),
                         (auth.PERFORMANCE_PAGE, "Performance", ":material/monitoring:")],
     "Operations": [(auth.ALERTS_PAGE, "Alerts", ":material/notifications:"),
-                   (auth.SYSTEM_PAGE, "System", ":material/memory:")],
+                   (auth.SYSTEM_PAGE, "System", ":material/memory:"),
+                   (auth.REPORTS_PAGE, "Reports", ":material/summarize:")],
 }
 
 

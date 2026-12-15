@@ -1,4 +1,8 @@
-"""Review: an administrator says what items really were. Nothing on this page moves by itself."""
+"""Review: an administrator says what items really were. Nothing on this page moves by itself.
+
+The model's original guess is never changed: the answer is stored next to it (true_label,
+review_status), and every change is kept in review_log. Ambiguous items are left out of
+every accuracy figure."""
 import pandas as pd
 import streamlit as st
 
@@ -7,6 +11,7 @@ import data
 import echobin_db as db
 import shell
 import ui
+from echobin_core.config import settings
 
 auth.require_login(auth.REVIEW_PAGE)
 
@@ -25,7 +30,7 @@ def _reload():
 def _save(changes):
     conn = data.connect()
     try:
-        n = db.save_reviews(conn, changes)
+        n = db.save_reviews(conn, changes, by=ui.admin_name())
     finally:
         conn.close()
     _reload()
@@ -42,10 +47,17 @@ def next_item():
             st.session_state["review_skipped"] = []
             st.rerun()
         return
+    flag = (f"<span>Low confidence: below the {settings.review_confidence:.0%} review level"
+            "</span>" if item["needs_review"] else "")
     ui.rows([(f"{ui.swatch(item['predicted'])}The model heard {ui.esc(item['predicted'])}",
               f"{item['confidence'] * 100:.0f}% confident",
-              f"<span>Item {item['id']}, sent to the {ui.esc(item['sent_to_bin'])} bin</span>"
-              f"<span>{item['ts']}</span>")])
+              f"<span>Item {item['id']}{' (' + ui.esc(item['uid']) + ')' if item['uid'] else ''}"
+              f", sent to the {ui.esc(item['sent_to_bin'])} bin</span>"
+              f"<span>{item['ts']}</span>{flag}")])
+    if item["probs"]:
+        st.caption("Model scores: " + ", ".join(
+            f"{k} {v * 100:.0f}%" for k, v in sorted(item["probs"].items(), key=lambda x: -x[1]))
+            + ". A score is the model's confidence, not proof that it is right.")
     st.markdown("**What was it really?**")
     with st.container(key="review_answers", horizontal=True, gap="small"):
         # the item id is part of each key, so a late click can never label a newer item
@@ -53,6 +65,15 @@ def next_item():
             if st.button(m.title(), key=f"answer_{m}_{item['id']}"):
                 _save([(item["id"], m)])
                 st.rerun()
+        if st.button("Can't tell", key=f"answer_ambiguous_{item['id']}", type="secondary",
+                     help="Ambiguous: kept out of every accuracy figure"):
+            conn = data.connect()
+            try:
+                db.review_detection(conn, item["id"], "ambiguous", by=ui.admin_name())
+            finally:
+                conn.close()
+            _reload()
+            st.rerun()
         if st.button("Skip", key=f"answer_skip_{item['id']}", type="tertiary"):
             skipped.append(item["id"])
             st.rerun()
@@ -89,13 +110,17 @@ def table():
         "Confidence": (shown["confidence"] * 100).round().astype(int),
         "Sent to": shown["sent_to_bin"].str.title(),
         "Really was": shown["true_label"].astype(object).where(shown["true_label"].notna(), None),
+        "Review": shown["review_status"].fillna("").str.title().replace("", "—")
+        .where(~shown["needs_review"].astype(bool) | shown["review_status"].notna(),
+               "Low confidence"),
     })
     with st.form("review_form", border=False):
         edited = st.data_editor(
             rows, hide_index=True, height=420, placeholder="Not checked",
             # the answer sits next to the guess, so both fit on a phone
-            column_order=["id", "Model guess", "Really was", "Confidence", "Sent to", "Time"],
-            disabled=["id", "Time", "Model guess", "Confidence", "Sent to"],
+            column_order=["id", "Model guess", "Really was", "Review", "Confidence", "Sent to",
+                          "Time"],
+            disabled=["id", "Time", "Model guess", "Confidence", "Sent to", "Review"],
             column_config={
                 "id": st.column_config.NumberColumn("Item", width="small"),
                 "Time": st.column_config.DatetimeColumn(format="D MMM YYYY, HH:mm:ss"),
@@ -127,14 +152,33 @@ def body():
         accuracy(data.period())
     with ui.panel("table", "Review and correct"):
         table()
+    with ui.panel("corrections", "Review history"):
+        log = data.get("review_log")
+        if log.empty:
+            st.caption("No reviews yet. Every answer and every change is kept here.")
+        else:
+            st.dataframe(pd.DataFrame({
+                "Time": log["ts"], "Item": log["detection_id"], "Model guess": log["predicted"],
+                "Before": log["old_label"].fillna("—"), "After": log["new_label"].fillna("—"),
+                "Answer": log["status"].str.title(), "By": log["by_user"].replace("", "—")}),
+                hide_index=True, height=260, column_config={
+                    "Time": st.column_config.DatetimeColumn(format="D MMM, HH:mm:ss")},
+                alt="Every review answer and change, newest first")
     with ui.panel("export", "Export"):
+        dataset = data.get("verified_dataset")
         with st.container(horizontal=True):
+            st.download_button("Verified dataset (CSV)", dataset.to_csv(index=False).encode(),
+                               file_name="3rhythm_verified_dataset.csv", mime="text/csv",
+                               icon=":material/dataset:", disabled=dataset.empty)
             st.download_button("Items (CSV)", data.get("detections").to_csv(index=False).encode(),
                                file_name="3rhythm_drops.csv", mime="text/csv",
                                icon=":material/download:")
             st.download_button("Bin levels (CSV)", data.get("levels").to_csv(index=False).encode(),
                                file_name="3rhythm_levels.csv", mime="text/csv",
                                icon=":material/download:")
+        st.caption(f"The verified dataset has {len(dataset)} reviewed items with their true "
+                   "material and the model's scores, for retraining in the notebook. Retraining "
+                   "is a separate step: nothing here changes the model in use.")
 
 
 shell.show("Review", "Tell the system what items really were, so accuracy can be measured", body,

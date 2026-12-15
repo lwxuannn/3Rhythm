@@ -10,24 +10,24 @@ The import is incremental and safe to repeat: calling sync() twice never
 creates duplicates. The database is the long-term store; the CSVs can be
 deleted or rotated without losing history.
 
-Tables
-    detections   one row per dropped item (plus an optional admin review label)
-    bin_levels   fullness readings, stored at most once per bin per minute
-                 (FULL alerts are always kept)
-    import_state bookkeeping for the incremental import
+Since the shared services (echobin_core) the laptop host and the simulator also write
+straight into echobin.db; rows that carry a detection id (uid) are then imported only once.
+The schema, its migrations and the backup before an upgrade live in echobin_core/store.py;
+this module holds the dashboard's read queries (pandas) and the CSV import.
 """
 import csv
-import sqlite3
+import json
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 
-MATERIALS = ["glass", "metal", "paper", "plastic"]
-BIN_ORDER = ["glass", "metal", "plastic", "paper", "reject"]  # left to right, as built
-TS_FORMAT = "%Y-%m-%d %H:%M:%S"                               # what echobin_host.py writes
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # echobin_core
+from echobin_core import metrics, reports, services, store as core_store  # noqa: E402
+from echobin_core.config import BIN_ORDER, MATERIALS, TS_FORMAT  # noqa: E402,F401
 
-SCHEMA = """
+SCHEMA = """  -- version 1, kept for reference; echobin_core.store creates and upgrades it
 CREATE TABLE IF NOT EXISTS detections(
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     ts          TEXT NOT NULL,
@@ -58,40 +58,42 @@ CREATE TABLE IF NOT EXISTS import_state(
 
 
 def connect(path):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)
-    conn.executescript(SCHEMA)
-    return conn
+    """Open echobin.db, creating or upgrading it (see echobin_core/store.py)."""
+    return core_store.connect(path)
 
 
 # ------------------------------------------------------------------- import
 def _valid_detection(row):
-    if len(row) != 4:
+    """time, predicted, confidence, sent_to_bin[, uid]"""
+    if len(row) not in (4, 5):
         return None
-    ts, predicted, conf, sent = (c.strip() for c in row)
+    ts, predicted, conf, sent = (c.strip() for c in row[:4])
+    uid = row[4].strip() or None if len(row) == 5 else None
     try:
         datetime.strptime(ts, TS_FORMAT)
         conf = float(conf)
     except ValueError:
         return None
-    if not predicted or not sent:
+    if not predicted or not sent or not 0 <= conf <= 1:
         return None
-    return (ts, predicted.lower(), conf, sent.lower())
+    return (ts, predicted.lower(), conf, sent.lower(), uid,
+            int(conf < services.settings.review_confidence))
 
 
 def _valid_level(row):
-    if len(row) != 5:
+    """time, type, bin, percent, distance_mm[, uid]"""
+    if len(row) not in (5, 6):
         return None
-    ts, kind, bin_name, percent, mm = (c.strip() for c in row)
+    ts, kind, bin_name, percent, mm = (c.strip() for c in row[:5])
+    uid = row[5].strip() or None if len(row) == 6 else None
     try:
         datetime.strptime(ts, TS_FORMAT)
         percent, mm = int(percent), int(mm)
     except ValueError:
         return None
-    if kind not in ("LEVEL", "FULL") or not bin_name:
+    if kind not in ("LEVEL", "FULL") or not bin_name or not 0 <= percent <= 100:
         return None
-    return (ts, kind, bin_name.lower(), percent, mm)
+    return (ts, kind, bin_name.lower(), percent, mm, uid)
 
 
 def _import(conn, source, csv_path, validate, insert_sql, keep=None):
@@ -128,22 +130,25 @@ def _import(conn, source, csv_path, validate, insert_sql, keep=None):
         return 0                                    # nothing new: leave the file untouched
     if keep is not None:
         batch = [r for r in batch if keep(r)]
+    before = conn.total_changes
     with conn:                                      # one transaction
         conn.executemany(insert_sql, batch)
+        added = conn.total_changes - before         # rows already in the database are skipped
         conn.execute(
             "INSERT INTO import_state(source, rows_imported, fingerprint) VALUES(?,?,?) "
             "ON CONFLICT(source) DO UPDATE SET rows_imported = excluded.rows_imported, "
             "fingerprint = excluded.fingerprint",
             (source, done, fingerprint),
         )
-    return len(batch)
+    return added
 
 
 def sync(conn, detections_csv, levels_csv):
     """Import new rows from both CSV files. Returns (new_detections, new_levels)."""
     new_det = _import(
         conn, "detections", detections_csv, _valid_detection,
-        "INSERT INTO detections(ts, predicted, confidence, sent_to_bin) VALUES(?,?,?,?)",
+        "INSERT OR IGNORE INTO detections(ts, predicted, confidence, sent_to_bin, uid, "
+        "needs_review, source) VALUES(?,?,?,?,?,?,'import')",
     )
 
     # The firmware reports every bin every 5 s. Keep one LEVEL reading per bin per
@@ -164,7 +169,8 @@ def sync(conn, detections_csv, levels_csv):
 
     new_lvl = _import(
         conn, "bin_levels", levels_csv, _valid_level,
-        "INSERT INTO bin_levels(ts, kind, bin, percent, distance_mm) VALUES(?,?,?,?,?)",
+        "INSERT OR IGNORE INTO bin_levels(ts, kind, bin, percent, distance_mm, uid, source) "
+        "VALUES(?,?,?,?,?,?,'import')",
         keep=keep_level,
     )
     return new_det, new_lvl
@@ -324,9 +330,12 @@ def last_events(conn):
 # ------------------------------------------------------------------- review
 REVIEW_FILTERS = {                     # the review table's "Show" menu
     "All items": "1 = 1",
-    "Not reviewed yet": "true_label IS NULL",
+    "Not reviewed yet": "review_status IS NULL AND true_label IS NULL",
+    "Low confidence, not reviewed": "needs_review = 1 AND review_status IS NULL "
+                                    "AND true_label IS NULL",
     "Rejected items": "sent_to_bin = 'reject'",
     "Corrected items": "true_label IS NOT NULL AND true_label != predicted",
+    "Ambiguous items": "review_status = 'ambiguous'",
 }
 
 
@@ -341,38 +350,49 @@ def next_to_review(conn, skip=()):
     """Newest drop without a true label, as a dict, or None."""
     marks = ",".join("?" * len(skip))
     row = conn.execute(
-        "SELECT id, ts, predicted, confidence, sent_to_bin FROM detections "
-        f"WHERE true_label IS NULL AND id NOT IN ({marks}) ORDER BY id DESC LIMIT 1",
+        "SELECT id, ts, predicted, confidence, sent_to_bin, needs_review, uid, probs "
+        "FROM detections WHERE true_label IS NULL AND review_status IS NULL "
+        f"AND id NOT IN ({marks}) ORDER BY id DESC LIMIT 1",
         tuple(skip)).fetchone()
-    return dict(zip(("id", "ts", "predicted", "confidence", "sent_to_bin"), row)) if row else None
+    if not row:
+        return None
+    item = dict(zip(("id", "ts", "predicted", "confidence", "sent_to_bin", "needs_review",
+                     "uid", "probs"), row))
+    item["probs"] = json.loads(item["probs"]) if item["probs"] else None
+    return item
 
 
 def detections_by_ids(conn, ids):
     """Rows for the given ids, in the order given. Ids that no longer exist are left out
     (the website's database starts over when the simulator restarts)."""
+    cols = ["id", "ts", "predicted", "confidence", "sent_to_bin", "true_label",
+            "review_status", "needs_review", "uid", "sort_status"]
     if not ids:
-        return pd.DataFrame(columns=["id", "ts", "predicted", "confidence",
-                                     "sent_to_bin", "true_label"])
+        return pd.DataFrame(columns=cols)
     marks = ",".join("?" * len(ids))
     df = pd.read_sql_query(
-        "SELECT id, ts, predicted, confidence, sent_to_bin, true_label "
-        f"FROM detections WHERE id IN ({marks})", conn, params=list(ids))
+        f"SELECT {', '.join(cols)} FROM detections WHERE id IN ({marks})",
+        conn, params=list(ids))
     known = set(df["id"])
     return df.set_index("id").loc[[i for i in ids if i in known]].reset_index()
 
 
-def save_reviews(conn, changes):
-    """changes: list of (detection_id, true_label or None). Returns rows saved."""
-    now = datetime.now().strftime(TS_FORMAT)
-    rows = []
+def save_reviews(conn, changes, by=""):
+    """changes: list of (detection_id, true_label or None). A label equal to the model's
+    guess is stored as "confirmed", another one as "corrected", None clears the review.
+    The model's original guess stays in `predicted`. Returns rows saved."""
     for det_id, label in changes:
         if label is not None and label not in MATERIALS:
             raise ValueError(f"unknown material: {label!r}")
-        rows.append((label, now if label else None, int(det_id)))
-    with conn:
-        conn.executemany(
-            "UPDATE detections SET true_label = ?, reviewed_at = ? WHERE id = ?", rows)
-    return len(rows)
+    store = core_store.ConnStore(conn)
+    for det_id, label in changes:
+        services.review(store, det_id, None if label is None else "corrected", label, by=by)
+    return len(changes)
+
+
+def review_detection(conn, det_id, status, label=None, note="", by=""):
+    """One review answer: confirmed, corrected (with label), ambiguous, or None to clear."""
+    return services.review(core_store.ConnStore(conn), det_id, status, label, note, by)
 
 
 def confusion(conn, start=None):
@@ -398,3 +418,227 @@ def accuracy_by_material(table):
     rows = [(m, int(table.loc[m].sum()), int(table.loc[m, m])) for m in MATERIALS]
     df = pd.DataFrame(rows, columns=["material", "reviewed", "correct"])
     return df[df["reviewed"] > 0].assign(rate=lambda d: d["correct"] / d["reviewed"])
+
+
+# -------------------------------------------------------- history and audit
+SORT_LABELS = services.SORT_STATUSES
+EVENT_LABELS = services.EVENT_KINDS
+
+
+def history(conn, start=None, end=None, material=None, review=None, limit=500):
+    """Detections for the History page, newest first. review: None (all), 'unreviewed',
+    'flagged', 'reviewed', 'corrected', 'ambiguous'."""
+    where, params = _where(start, end)
+    parts = [where[6:]] if where else []
+    if material:
+        parts.append("(predicted = ? OR sent_to_bin = ?)")
+        params += (material, material)
+    parts.append({None: "1 = 1",
+                  "unreviewed": "review_status IS NULL AND true_label IS NULL",
+                  "flagged": "needs_review = 1",
+                  "reviewed": "true_label IS NOT NULL",
+                  "corrected": "true_label IS NOT NULL AND true_label != predicted",
+                  "ambiguous": "review_status = 'ambiguous'"}[review])
+    df = pd.read_sql_query(
+        "SELECT id, uid, ts, source, predicted, confidence, sent_to_bin, needs_review, "
+        "review_status, true_label, sort_status FROM detections WHERE "
+        + " AND ".join(parts) + " ORDER BY id DESC LIMIT ?", conn, params=(*params, limit))
+    df["ts"] = pd.to_datetime(df["ts"], format=TS_FORMAT)
+    return df
+
+
+def detection(conn, det_id):
+    cur = conn.execute("SELECT * FROM detections WHERE id = ?", (int(det_id),))
+    row = cur.fetchone()
+    if row is None:
+        return None
+    item = dict(zip([d[0] for d in cur.description], row))
+    item["probs"] = json.loads(item["probs"]) if item.get("probs") else None
+    return item
+
+
+def events_for(conn, uid):
+    df = pd.read_sql_query("SELECT ts, kind, detail, source FROM events WHERE detection_uid = ? "
+                           "ORDER BY id", conn, params=(uid,))
+    df["ts"] = pd.to_datetime(df["ts"], format=TS_FORMAT)
+    return df
+
+
+def review_log(conn, det_id=None, limit=200):
+    where = "WHERE r.detection_id = ?" if det_id is not None else ""
+    params = (int(det_id), limit) if det_id is not None else (limit,)
+    df = pd.read_sql_query(
+        "SELECT r.ts, r.detection_id, d.uid, d.predicted, r.old_label, r.new_label, r.status, "
+        f"r.note, r.by_user FROM review_log r LEFT JOIN detections d ON d.id = r.detection_id "
+        f"{where} ORDER BY r.id DESC LIMIT ?", conn, params=params)
+    df["ts"] = pd.to_datetime(df["ts"], format=TS_FORMAT)
+    return df
+
+
+def errors(conn, limit=50):
+    df = pd.read_sql_query("SELECT ts, source, detail, detection_uid FROM events "
+                           "WHERE kind = 'error' ORDER BY id DESC LIMIT ?", conn, params=(limit,))
+    df["ts"] = pd.to_datetime(df["ts"], format=TS_FORMAT)
+    return df
+
+
+def heartbeats(conn):
+    cur = conn.execute("SELECT * FROM heartbeats")
+    cols = [d[0] for d in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def model_metrics(conn, start=None):
+    return metrics.from_db(conn, start)
+
+
+def verified_dataset(conn, start=None, end=None):
+    """Reviewed items with a true material, for future retraining. Ambiguous items are left
+    out. audio_ref names the saved clip or simulator sample when one exists."""
+    where, params = _where(start, end)
+    extra = "AND" if where else "WHERE"
+    df = pd.read_sql_query(
+        "SELECT id, uid, ts, source, predicted, confidence, probs, sent_to_bin, true_label, "
+        "review_status, review_note, reviewed_at, audio_ref FROM detections "
+        f"{where} {extra} true_label IS NOT NULL ORDER BY id", conn, params=params)
+    df.insert(df.columns.get_loc("true_label") + 1, "model_was_right",
+              df["true_label"] == df["predicted"])
+    return df
+
+
+# ------------------------------------------------------------------- alerts
+def alerts(conn, start=None, limit=500):
+    params, where = (), ""
+    if start:
+        where, params = "WHERE opened_ts >= ?", (start,)
+    df = pd.read_sql_query(f"SELECT * FROM alerts {where} ORDER BY id DESC LIMIT ?", conn,
+                           params=(*params, limit))
+    for col in ("opened_ts", "acknowledged_ts", "started_ts", "resolved_ts"):
+        df[col] = pd.to_datetime(df[col], format=TS_FORMAT, errors="coerce")
+    return df
+
+
+def notifications(conn, start=None, limit=500):
+    params, where = (), ""
+    if start:
+        where, params = "WHERE ts >= ?", (start,)
+    df = pd.read_sql_query(
+        "SELECT id, ts, alert_id, kind, bin, percent, severity, by_user, status, attempts, "
+        f"error, delivered_ts FROM notifications {where} ORDER BY id DESC LIMIT ?", conn,
+        params=(*params, limit))
+    df["ts"] = pd.to_datetime(df["ts"], format=TS_FORMAT)
+    return df
+
+
+# --------------------------------------------------------------------- bins
+def bin_state(conn):
+    cur = conn.execute("SELECT * FROM bin_state")
+    cols = [d[0] for d in cur.description]
+    return {r[0]: dict(zip(cols, r)) for r in cur.fetchall()}
+
+
+def collections(conn, start=None, limit=500):
+    params, where = (), ""
+    if start:
+        where, params = "WHERE completed_ts >= ?", (start,)
+    df = pd.read_sql_query(f"SELECT * FROM collections {where} ORDER BY id DESC LIMIT ?",
+                           conn, params=(*params, limit))
+    for col in ("started_ts", "completed_ts"):
+        df[col] = pd.to_datetime(df[col], format=TS_FORMAT, errors="coerce")
+    return df
+
+
+MIN_TREND_READINGS = 4        # an estimate needs at least this many readings ...
+MIN_TREND_MINUTES = 30        # ... spread over at least this long, since the last emptying
+
+
+def bin_analytics(conn, start=None, alert_percent=80):
+    """Per bin: readings, average and peak fullness, emptying count and average time between
+    emptying, and an ESTIMATE of hours until the alert level (only when the readings since
+    the last emptying rise steadily). Empty DataFrame when there are no readings."""
+    lv = levels(conn, start)
+    lv = lv[lv["kind"] == "LEVEL"]
+    col = collections(conn, start)
+    rows = []
+    for name in BIN_ORDER:
+        mine = lv[lv["bin"] == name]
+        done = col[col["bin"] == name].sort_values("completed_ts")
+        if mine.empty and done.empty:
+            continue
+        gaps = done["completed_ts"].diff().dt.total_seconds().dropna() / 3600
+        last_empty = done["completed_ts"].max() if not done.empty else pd.NaT
+        since = mine[mine["ts"] > last_empty] if pd.notna(last_empty) else mine
+        rate = eta = None
+        if len(since) >= MIN_TREND_READINGS:
+            span = (since["ts"].max() - since["ts"].min()).total_seconds() / 60
+            if span >= MIN_TREND_MINUTES:
+                hours = (since["ts"] - since["ts"].min()).dt.total_seconds() / 3600
+                h, p = hours.to_numpy(), since["percent"].to_numpy(dtype=float)
+                slope = ((h - h.mean()) * (p - p.mean())).sum() / ((h - h.mean()) ** 2).sum()
+                if slope > 0.1:                        # percent per hour, clearly rising
+                    rate = float(slope)
+                    current = float(p[-1])
+                    eta = max(0.0, (alert_percent - current) / rate) if current < alert_percent else 0.0
+        rows.append({"bin": name, "readings": len(mine),
+                     "average": float(mine["percent"].mean()) if len(mine) else None,
+                     "peak": int(mine["percent"].max()) if len(mine) else None,
+                     "emptied": len(done),
+                     "hours_between_emptying": float(gaps.mean()) if len(gaps) else None,
+                     "last_emptied": last_empty,
+                     "fill_rate_per_hour": rate, "hours_to_alert_estimate": eta})
+    return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ reports
+EXPORTS = {        # name -> (table, time column)
+    "Detection history": ("detections", "ts"),
+    "Audit events": ("events", "ts"),
+    "Review history": ("review_log", "ts"),
+    "Bin fullness history": ("bin_levels", "ts"),
+    "Bin emptying records": ("collections", "completed_ts"),
+    "Alert history": ("alerts", "opened_ts"),
+    "Telegram delivery log": ("notifications", "ts"),
+}
+
+
+def report_summary(conn, start, end):
+    return reports.summary(conn, start, end)
+
+
+def report_text(conn, start, end, title="3RHYTHM REPORT", label=""):
+    """The Telegram report format, for any date range."""
+    s = reports.summary(conn, start, end)
+    lines = [title, label, "", f"Total detections: {s['total']}"]
+    lines += [f"{b.title()}: {s['by_bin'][b]}" for b in ("plastic", "metal", "glass", "paper")]
+    lines += [f"Rejected: {s['by_bin']['reject']}", "",
+              f"Bins requiring attention: {len(s['attention'])}",
+              f"Full-bin alerts: {s['alerts']}",
+              f"Completed emptying operations: {s['emptied']}",
+              f"Items reviewed by an admin: {s['reviewed']} ({s['corrected']} corrected)"]
+    return "\n".join(lines)
+
+
+def export(conn, name, start=None, end=None):
+    table, col = EXPORTS[name]
+    parts, params = [], []
+    if start:
+        parts.append(f"{col} >= ?")
+        params.append(start)
+    if end:
+        parts.append(f"{col} < ?")
+        params.append(end)
+    where = ("WHERE " + " AND ".join(parts)) if parts else ""
+    return pd.read_sql_query(f"SELECT * FROM {table} {where} ORDER BY id", conn, params=params)
+
+
+def daily_counts(conn, start=None, end=None):
+    """Detections per day and bin (rows = days)."""
+    where, params = _where(start, end)
+    df = pd.read_sql_query(f"SELECT substr(ts, 1, 10) AS day, sent_to_bin, COUNT(*) AS n "
+                           f"FROM detections {where} GROUP BY day, sent_to_bin", conn,
+                           params=params)
+    if df.empty:
+        return pd.DataFrame(columns=BIN_ORDER)
+    wide = df.pivot(index="day", columns="sent_to_bin", values="n").fillna(0).astype(int)
+    return wide.reindex(columns=[b for b in BIN_ORDER if b in wide.columns] +
+                        [b for b in wide.columns if b not in BIN_ORDER])

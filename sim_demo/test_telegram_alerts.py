@@ -28,6 +28,8 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -108,6 +110,8 @@ def copy_project(dest):
     (dest / "sim_demo").mkdir(parents=True)
     (dest / "dashboard").mkdir()
     shutil.copy2(ROOT / "echobin_telegram.py", dest)
+    shutil.copytree(ROOT / "echobin_core", dest / "echobin_core",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "dashboard" / "echobin_db.py", dest / "dashboard")
     for name in ("sim_server.py", "sim_classifier.py", "sim_trainer.py", "index.html"):
         shutil.copy2(HERE / name, dest / "sim_demo")
@@ -267,6 +271,27 @@ class SimulatorTelegramAlerts(unittest.TestCase):
         self.assertEqual([r["kind"] for r in dash], ["FULL", "ACK", "EMPTIED", "FULL"])
         self.assertEqual({r["source"] for r in dash}, {sim_link.BOT_ALERT_SOURCE})
 
+        # G: the shared database travels too: alert lifecycle, delivery results, heartbeats
+        import sqlite3
+        conn = sqlite3.connect(out / "echobin.db")
+        try:
+            self.assertEqual(conn.execute("SELECT status, worker FROM alerts ORDER BY id").fetchall(),
+                             [("resolved", "Aina"), ("new", None)])
+            self.assertEqual(conn.execute("SELECT DISTINCT status FROM notifications").fetchall(),
+                             [("sent",)])
+            self.assertTrue(conn.execute("SELECT 1 FROM heartbeats WHERE component='telegram' "
+                                         "AND state='ok'").fetchone())
+        finally:
+            conn.close()
+        self.assertTrue(status["shared_services"])
+
+        # H: the admin endpoint is closed without ECHOBIN_ADMIN_API_KEY
+        req = urllib.request.Request(sim.url + "/api/admin/alert", method="POST",
+                                     data=json.dumps({"alert_id": 2, "action": "resolve"}).encode())
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(err.exception.code, 403)
+
 
 class TelegramOffWithoutSettings(unittest.TestCase):
     def test_off(self):
@@ -279,6 +304,41 @@ class TelegramOffWithoutSettings(unittest.TestCase):
                 r = sim.levels(glass=90)        # page still shows the simulated alert
                 self.assertEqual(r["alerts"], [{"bin": "glass", "percent": 90}])
                 self.assertTrue(wait_for(lambda: "Telegram is OFF" in sim.output()))
+            finally:
+                sim.stop()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AdminActionsFromTheDashboard(unittest.TestCase):
+    def test_resolve_through_the_simulator(self):
+        tmp = Path(tempfile.mkdtemp(prefix="3rhythm_admin_"))
+        try:
+            copy_project(tmp)
+            sim = Simulator(tmp, {"ECHOBIN_ADMIN_API_KEY": "s3cret"})
+            try:
+                sim.levels(paper=92)
+                sys.path.insert(0, str(ROOT / "dashboard"))
+                import sim_link
+                with unittest.mock.patch.dict(os.environ, {"ECHOBIN_ADMIN_API_KEY": "wrong"}):
+                    self.assertEqual(sim_link.admin_action(sim.url, 1, "resolve", "Lissa")[0], False)
+                with unittest.mock.patch.dict(os.environ, {"ECHOBIN_ADMIN_API_KEY": "s3cret"}):
+                    ok, msg = sim_link.admin_action(sim.url, 1, "start", "Lissa")
+                    self.assertTrue(ok, msg)
+                    ok, msg = sim_link.admin_action(sim.url, 1, "resolve", "Lissa")
+                    self.assertTrue(ok, msg)
+                out = tmp / "dash"
+                self.assertTrue(sim_link.sync(sim.url, out)["admin_actions"])
+                import sqlite3
+                conn = sqlite3.connect(out / "echobin.db")
+                try:
+                    self.assertEqual(conn.execute("SELECT status, resolved_by FROM alerts").fetchone(),
+                                     ("resolved", "Lissa"))
+                    # Telegram is off on this simulator: nothing is marked as sent
+                    self.assertEqual({r[0] for r in conn.execute("SELECT status FROM notifications")},
+                                     {"not_configured"})
+                finally:
+                    conn.close()
             finally:
                 sim.stop()
         finally:

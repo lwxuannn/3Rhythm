@@ -90,6 +90,9 @@ Power the three servos from the separate 5 V supply, never from the ESP32, and *
 
 ```
 echobin_host.py            Laptop script: monitor, record, live, cmd
+echobin_core/              Shared services used by the host, the simulator and the dashboard:
+                           settings, database, alert lifecycle, health, metrics, reports
+echobin_telegram.py        Telegram bot (delivers alerts, "I'm on it", /status, /report)
 esp32_echobin/             ESP32 firmware (Arduino)
   esp32_echobin.ino
   secrets.example.h        Copy to secrets.h and fill in (secrets.h is not committed)
@@ -97,7 +100,15 @@ notebooks/
   trash_sound_classifier.ipynb   Training notebook (Google Colab)
 model_v2.joblib            Trained model
 dashboard/                 Admin dashboard (Streamlit + SQLite), see dashboard/README.md
+sim_demo/                  3Rhythm Simulator (online demo without hardware)
+tests/                     Tests for the shared services: python -m unittest discover tests
+docs/ARCHITECTURE_AND_AUDIT.md   Architecture, data flow, audit, configuration, limitations
 ```
+
+The laptop host (real ESP32) and the simulator call the same functions in `echobin_core/`, so a
+dropped item or a bin reading is stored, audited and checked for alerts the same way in both.
+Alerts are decided where the readings arrive, not in the dashboard. Details:
+[docs/ARCHITECTURE_AND_AUDIT.md](docs/ARCHITECTURE_AND_AUDIT.md).
 
 ## Getting started
 
@@ -173,7 +184,7 @@ To see live data from the 3Rhythm Simulator, see [dashboard/README.md](dashboard
 | **Reject rate** | Drops sent to the reject bin (low confidence) / all drops. |
 | **Verified accuracy** | Among drops the admin reviewed, the share that ended up in the correct bin. |
 
-It also shows live fullness for each bin, fullness history, full-bin alerts, and a review page where the admin records the true material of recent drops. Data is stored in a local SQLite database.
+It also shows live fullness for each bin, fullness history and emptying records, the alert lifecycle (new, acknowledged, emptying in progress, resolved) with the real Telegram delivery result of every message, the health of every component (Online, Stale, Offline, Error, Unknown), a review page where the admin confirms, corrects or flags the material of recent drops, precision/recall/F1 from verified drops, a per-item audit trail, and reports with CSV exports. Data is stored in one SQLite database (`echobin.db`) shared with the laptop script.
 
 ## Network ports and commands
 

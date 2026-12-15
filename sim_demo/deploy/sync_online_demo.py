@@ -3,7 +3,7 @@
 3Rhythm Simulator - copy your latest simulator code into online_demo/ (the folder Render runs).
 
 Render deploys online_demo/ from the main branch. After you change anything in sim_demo/
-(or dashboard/echobin_db.py or echobin_telegram.py), run this, then commit and push to main:
+(or dashboard/echobin_db.py, echobin_telegram.py or echobin_core/), run this, then commit and push to main:
 
   python sim_demo/deploy/sync_online_demo.py          # copy the changes
   python sim_demo/deploy/sync_online_demo.py --check  # only report what is out of date
@@ -31,6 +31,8 @@ FILES = {                                    # source -> path inside online_demo
     SIM / "check_samples.py": "sim_demo/check_samples.py",
     SIM / "index.html": "sim_demo/index.html",
 }
+for f in sorted((ROOT / "echobin_core").glob("*.py")):   # shared services (no secrets)
+    FILES[f] = f"echobin_core/{f.name}"
 for m in ("glass", "metal", "paper", "plastic"):
     for w in sorted((SIM / "samples" / m).glob("*.wav")):
         FILES[w] = f"sim_demo/samples/{m}/{w.name}"

@@ -26,6 +26,14 @@ Allow Python through the firewall for incoming UDP ports 5005 and 5007 if asked.
 For Telegram alerts to the workers (full, reminder, emptied, and /status), set
 ECHOBIN_TELEGRAM_BOT_TOKEN and ECHOBIN_TELEGRAM_CHAT_ID before running `live`.
 Setup steps are at the top of echobin_telegram.py, which must sit next to this file.
+
+`live` writes everything through the shared services (echobin_core/) into echobin.db in
+ECHOBIN_DATA_DIR (default: this folder), the same database the dashboard reads:
+detections with a detection id and all class scores, an audit trail per item, bin readings,
+alerts, Telegram delivery results, and heartbeats for the System page. detections.csv and
+bin_levels.csv are still written as plain logs (with the detection id as an extra column).
+The ESP32 reports "SORTED <bin>" when its servo sequence has finished; that is recorded as
+the sort confirmation (it proves the servos ran, not that the item fell in).
 """
 import argparse
 import csv
@@ -42,6 +50,9 @@ from pathlib import Path
 
 import numpy as np
 
+from echobin_core import services
+from echobin_core.config import BIN_ORDER, data_dir, settings
+from echobin_core.store import Store
 from echobin_telegram import WorkerNotifier
 
 AUDIO_PORT = 5005
@@ -52,54 +63,123 @@ BLOCK = 512
 
 MIN_THRESHOLD = 0.01    # same floor as the training cutter
 BG_MULTIPLIER = 8       # an impact must be this many times louder than the background
-CONF_MIN = 0.40         # below this confidence the item goes to the reject bin
+CONF_MIN = settings.conf_min   # below this confidence the item goes to the reject bin (0.40)
 SORT_COOLDOWN = 5.5     # chute, doors, 3 s drop, close, and return cycle
 LOG_FILE = "detections.csv"
 LEVEL_LOG_FILE = "bin_levels.csv"
+BEAT_EVERY = 5          # seconds between heartbeats written for a busy stream
+
+
+def data_path(name):
+    return str(Path(data_dir()) / name)
+
+
+class Beat:
+    """Writes a component's heartbeat at most every BEAT_EVERY seconds."""
+
+    def __init__(self, store, component, detail):
+        self.store, self.component, self.detail, self.last = store, component, detail, 0.0
+
+    def __call__(self, detail=None):
+        if self.store is None or time.time() - self.last < BEAT_EVERY:
+            return
+        self.last = time.time()
+        try:
+            services.heartbeat(self.store, self.component, "ok", detail or self.detail)
+        except Exception as exc:
+            print(f"Could not record the {self.component} heartbeat ({type(exc).__name__}: {exc})")
 
 
 class TelemetryReceiver(threading.Thread):
-    """Receives bin level updates and full alerts from the ESP32."""
+    """Receives bin level updates, full alerts and sort confirmations from the ESP32."""
 
-    def __init__(self):
+    def __init__(self, store=None):
         super().__init__(daemon=True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("0.0.0.0", TELEMETRY_PORT))
-        self.notifier = WorkerNotifier.from_env()   # Telegram alerts for the workers
+        self.store = store or Store(data_path("echobin.db"))
+        self.notifier = WorkerNotifier.from_env(store=self.store)   # Telegram for the workers
+        self.notifier.log_file = data_path("telegram_alerts.csv")
         self.notifier.start()
+        self.esp32_beat = Beat(self.store, "esp32", "Sending bin readings")
+        self.last_stored = {}                      # bin -> (minute, percent) last written
+
+    def _keep(self, kind, bin_name, percent, stamp):
+        """Store one LEVEL reading per bin per minute, or at once when it changed (the
+        firmware reports every 5 s). FULL records are always stored."""
+        if kind == "FULL":
+            return True
+        key = (stamp[:16], percent)
+        last = self.last_stored.get(bin_name)
+        if last and last[0] == key[0] and last[1] == percent:
+            return False
+        self.last_stored[bin_name] = key
+        return True
+
+    def handle(self, message, writer=None):
+        parts = message.split()
+        if len(parts) == 2 and parts[0] == "SORTED":
+            uid = services.confirm_sort(self.store, parts[1].lower())
+            print(f"ESP32: servo sequence finished for {parts[1]}"
+                  + (f" (detection {uid})" if uid else " (no matching command)"))
+            self.esp32_beat()
+            return
+        if len(parts) != 4 or parts[0] not in ("LEVEL", "FULL"):
+            print("ESP32 telemetry:", message)
+            return
+        kind, bin_name, percent, distance = parts
+        try:
+            percent_value, distance_value = int(percent), int(distance)
+        except ValueError:
+            print("Invalid ESP32 telemetry:", message)
+            return
+        bin_name = bin_name.lower()
+        if bin_name not in BIN_ORDER or not 0 <= percent_value <= 100:
+            print("Ignored ESP32 telemetry with an unknown bin or a percent outside 0-100:",
+                  message)
+            return
+        self.esp32_beat()
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        keep = self._keep(kind, bin_name, percent_value, stamp)
+        uid = services.new_uid("L") if keep else ""
+        if writer is not None:
+            writer.writerow([stamp, kind, bin_name, percent_value, distance_value, uid])
+        print(f"{kind}: {bin_name} bin {percent_value}% ({distance_value} mm)")
+        try:
+            decision = services.record_level(
+                self.store, bin_name, percent_value, distance_value, kind=kind,
+                engine=self.notifier.engine, source="hardware", uid=uid or None,
+                write_row=keep)
+        except Exception as exc:
+            services.report_error(self.store, "database", f"Bin reading not stored: {exc}")
+            return
+        if decision:
+            print(f"Alert #{decision[1]}: {decision[0]} message queued for the {bin_name} bin")
+            self.notifier.wake()
 
     def run(self):
-        new_file = not Path(LEVEL_LOG_FILE).exists()
-        with open(LEVEL_LOG_FILE, "a", newline="", encoding="utf-8") as f:
+        path = data_path(LEVEL_LOG_FILE)
+        new_file = not Path(path).exists()
+        with open(path, "a", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             if new_file:
-                writer.writerow(["time", "type", "bin", "percent", "distance_mm"])
+                writer.writerow(["time", "type", "bin", "percent", "distance_mm", "uid"])
             while True:
                 data, _ = self.sock.recvfrom(512)
-                message = data.decode("ascii", errors="replace").strip()
-                parts = message.split()
-                if len(parts) != 4 or parts[0] not in ("LEVEL", "FULL"):
-                    print("ESP32 telemetry:", message)
-                    continue
-                kind, bin_name, percent, distance = parts
                 try:
-                    percent_value, distance_value = int(percent), int(distance)
-                except ValueError:
-                    print("Invalid ESP32 telemetry:", message)
-                    continue
-                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-                writer.writerow([stamp, kind, bin_name, percent_value, distance_value])
-                f.flush()
-                print(f"{kind}: {bin_name} bin {percent_value}% ({distance_value} mm)")
-                self.notifier.update(bin_name, percent_value)   # full / reminder / emptied
+                    self.handle(data.decode("ascii", errors="replace").strip(), writer)
+                    f.flush()
+                except Exception as exc:           # one bad message must not stop telemetry
+                    services.report_error(self.store, "esp32",
+                                          f"Telemetry not handled ({type(exc).__name__}: {exc})")
 
 
 # ----------------------------------------------------------------- receiving
 class AudioReceiver(threading.Thread):
     """Receives UDP audio packets: 4-byte sequence number + int16 samples."""
 
-    def __init__(self):
+    def __init__(self, store=None):
         super().__init__(daemon=True)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
@@ -108,6 +188,8 @@ class AudioReceiver(threading.Thread):
         self.esp_ip = None
         self.lost = 0
         self._last = None
+        self.audio_beat = Beat(store, "audio", "Receiving the microphone stream")
+        self.esp32_beat = Beat(store, "esp32", "Streaming audio")
 
     def run(self):
         while True:
@@ -126,10 +208,13 @@ class AudioReceiver(threading.Thread):
                         self.q.put(np.zeros(BLOCK, dtype=np.float32))
             self._last = seq
             self.q.put(pcm)
+            self.audio_beat(f"Receiving the microphone stream from {addr[0]} "
+                            f"({self.lost} packets lost so far)")
+            self.esp32_beat()
 
 
-def start_receiver():
-    rx = AudioReceiver()
+def start_receiver(store=None):
+    rx = AudioReceiver(store)
     rx.start()
     return rx
 
@@ -258,16 +343,51 @@ def cmd_record(args):
 
 
 # --------------------------------------------------------------------- live
+def save_clip(folder, uid, clip):
+    """The 1-second clip the model heard, for the verified dataset (only with --save-clips;
+    the folder is git-ignored: recordings are never committed)."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    path = Path(folder) / f"{uid}.wav"
+    pcm = np.clip(clip * 32767, -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+    return str(path)
+
+
+def service_loop(store, dry_run):
+    """Host heartbeat every 30 s, and sort commands the ESP32 never confirmed."""
+    while True:
+        try:
+            services.heartbeat(store, "host", "ok",
+                               "echobin_host.py live is running" + (" (dry run)" if dry_run else ""))
+            if not dry_run:
+                services.expire_unconfirmed(store)
+        except Exception as exc:
+            print(f"Host status could not be recorded ({type(exc).__name__}: {exc})")
+        time.sleep(30)
+
+
 def cmd_live(args):
     import joblib
     import librosa
     import tensorflow_hub as hub
 
-    bundle = joblib.load(args.model)
-    model, classes = bundle["model4"], bundle["classes"]
-    print("Classes:", classes)
-    print("Loading YAMNet (first run downloads it)...")
-    yamnet = hub.load("https://tfhub.dev/google/yamnet/1")
+    store = Store(data_path("echobin.db"))
+    print("Database:", store.path)
+    try:
+        bundle = joblib.load(args.model)
+        model, classes = bundle["model4"], bundle["classes"]
+        print("Classes:", classes)
+        print("Loading YAMNet (first run downloads it)...")
+        yamnet = hub.load("https://tfhub.dev/google/yamnet/1")
+    except Exception as exc:
+        services.report_error(store, "classifier", f"Model could not load: {exc}")
+        raise
+    services.heartbeat(store, "classifier", "ok",
+                       f"{Path(args.model).name} + YAMNet loaded; classes {', '.join(classes)}")
 
     # These two functions must match the training notebook exactly.
     def features(clip):
@@ -286,6 +406,8 @@ def cmd_live(args):
     def predict(clip):
         x = np.concatenate([features(clip), yam_embed(clip)]).reshape(1, -1)
         probs = model.predict_proba(x)[0]
+        if len(probs) != len(classes) or not np.all(np.isfinite(probs)):
+            raise ValueError(f"the model returned unusable scores: {probs!r}")
         i = int(probs.argmax())
         return classes[i], float(probs[i]), probs
 
@@ -295,19 +417,21 @@ def cmd_live(args):
         s = max(0, min(s, len(seg) - SR))
         return seg[s:s + SR]
 
-    rx = start_receiver()
-    telemetry = TelemetryReceiver()
+    rx = start_receiver(store)
+    telemetry = TelemetryReceiver(store)
     telemetry.start()
+    threading.Thread(target=service_loop, args=(store, args.dry_run), daemon=True).start()
     esp_ip = wait_for_esp(rx)
     if not args.dry_run:
         print("Ping ESP32:", send_cmd(esp_ip, "PING", wait_reply=True))
     thr = calibrate(rx)
 
-    log_new = not Path(LOG_FILE).exists()
-    log = open(LOG_FILE, "a", newline="")
+    log_path = data_path(LOG_FILE)
+    log_new = not Path(log_path).exists()
+    log = open(log_path, "a", newline="")
     writer = csv.writer(log)
     if log_new:
-        writer.writerow(["time", "predicted", "confidence", "sent_to_bin"])
+        writer.writerow(["time", "predicted", "confidence", "sent_to_bin", "uid"])
 
     print("\nReady. Drop an item (Ctrl+C to stop).\n")
     buf = np.zeros(0, dtype=np.float32)
@@ -326,16 +450,50 @@ def cmd_live(args):
                     trigger_at = len(buf) - len(blk)
             elif len(buf) - trigger_at >= int(1.3 * SR):
                 seg = buf[max(0, trigger_at - int(0.2 * SR)): trigger_at + int(1.3 * SR)]
-                label, conf, probs = predict(cut_clip(seg))
-                bin_name = label if conf >= CONF_MIN else "reject"
-                detail = "  ".join(f"{c}:{p:.2f}" for c, p in zip(classes, probs))
-                print(f"{time.strftime('%H:%M:%S')}  {label.upper():8s} ({conf:.0%})  "
-                      f"-> bin: {bin_name}   [{detail}]")
-                writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), label, f"{conf:.3f}", bin_name])
-                log.flush()
+                clip = cut_clip(seg)
+                uid = services.new_uid()
+                try:
+                    label, conf, probs = predict(clip)
+                except Exception as exc:
+                    # No made-up result: the item is not sorted and the error is visible on
+                    # the System page. It stays on the boards for a second try.
+                    services.report_error(store, "classifier",
+                                          f"Inference failed ({type(exc).__name__}: {exc})", uid)
+                    label = None
+                if label is not None:
+                    bin_name = label if conf >= CONF_MIN else "reject"
+                    detail = "  ".join(f"{c}:{p:.2f}" for c, p in zip(classes, probs))
+                    print(f"{time.strftime('%H:%M:%S')}  {label.upper():8s} ({conf:.0%})  "
+                          f"-> bin: {bin_name}   [{detail}]   {uid}")
+                    clip_ref = save_clip(args.save_clips, uid, clip) if args.save_clips else None
+                    services.heartbeat(store, "classifier", "ok",
+                                       f"Last inference: {label} at {conf:.0%}")
+                    try:
+                        services.record_detection(
+                            store, label, conf, bin_name, source="hardware", uid=uid,
+                            probs=dict(zip(classes, probs)), audio_ref=clip_ref,
+                            captured_detail=f"Impact above {thr:.4f} RMS from {esp_ip}; "
+                                            f"{rx.lost} packets lost so far")
+                    except Exception as exc:
+                        services.report_error(store, "database",
+                                              f"Detection not stored ({exc})", uid)
+                    writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), label,
+                                     f"{conf:.3f}", bin_name, uid])
+                    log.flush()
 
-                if not args.dry_run:
-                    send_cmd(esp_ip, f"SORT {bin_name}")
+                    if args.dry_run:
+                        services.sort_sent(store, uid, False, "dry run: servos stay still",
+                                           status="dry_run")
+                    else:
+                        try:
+                            send_cmd(esp_ip, f"SORT {bin_name}")
+                            services.sort_sent(store, uid, True,
+                                               f"SORT {bin_name} sent to {esp_ip}:{CMD_PORT}")
+                            services.heartbeat(store, "servo", "ok",
+                                               f"SORT {bin_name} sent, waiting for SORTED")
+                        except OSError as exc:
+                            services.sort_sent(store, uid, False, f"UDP send failed: {exc}")
+                            services.report_error(store, "servo", f"SORT not sent ({exc})", uid)
 
                 # ignore the noise of the servos moving, then clear old audio
                 t_end = time.time() + (0.5 if args.dry_run else SORT_COOLDOWN)
@@ -377,6 +535,9 @@ def main():
     l = sub.add_parser("live", help="classify impacts and sort")
     l.add_argument("--model", default="model_v2.joblib")
     l.add_argument("--dry-run", action="store_true", help="classify only, do not move servos")
+    l.add_argument("--save-clips", metavar="FOLDER", default=None,
+                   help="save each classified 1-second clip as <detection id>.wav for the "
+                        "verified dataset (personal recordings: never commit this folder)")
     l.set_defaults(func=cmd_live)
 
     c = sub.add_parser("cmd", help="send one command to the ESP32")

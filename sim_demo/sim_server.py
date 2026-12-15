@@ -60,8 +60,12 @@ LEV_CSV = DATA_DIR / "bin_levels.csv"
 LIVE_DIR = HERE / "live_recordings"     # real drops recorded with the laptop mic
 
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT))
 from sim_classifier import CONF_MIN, load_classifier, to_bin  # noqa: E402
 import sim_trainer  # noqa: E402
+from echobin_core import health, services  # noqa: E402  shared with echobin_host.py
+from echobin_core.config import settings  # noqa: E402
+from echobin_core.store import Store  # noqa: E402
 
 ORIGINAL_MODEL = ROOT / "model_v2.joblib"
 ACTIVE_FILE = sim_trainer.MODELS_DIR / "active_model.txt"
@@ -77,8 +81,9 @@ def model_path_for(name):
     return None
 
 BINS = ["glass", "metal", "plastic", "paper", "reject"]   # left to right, as built
-FULL_ALERT_PERCENT = 80          # same as firmware
-FULL_ALERT_RESET_PERCENT = 75    # same as firmware: re-arm after emptying
+FULL_ALERT_PERCENT = settings.alert_percent   # 80, same as firmware
+FULL_ALERT_RESET_PERCENT = 75    # same as firmware: when the ESP32 sends another FULL record
+# (the alert lifecycle and Telegram use settings.emptied_percent, 30%: echobin_core/alerts.py)
 SIM_EMPTY_MM, SIM_FULL_MM = 300, 50   # pretend sensor distances, for the CSV only
 TS = "%Y-%m-%d %H:%M:%S"
 
@@ -86,47 +91,57 @@ TS = "%Y-%m-%d %H:%M:%S"
 MQTT_HOST, MQTT_PORT = "broker.hivemq.com", 1883
 MQTT_TOPIC = "echobin/sim-19ec5b/cmd"
 
-# The admin dashboard keeps only ONE level reading per bin per minute when it imports
-# bin_levels.csv (fine for the real 5-second firmware reports, but it hides demo drops
-# that happen seconds apart). So demo LEVEL readings go straight into the dashboard's
-# database, using the dashboard's own echobin_db module. FULL alerts still use the CSV.
+# Everything a drop or a slider does goes through the shared services (echobin_core), into
+# SIMULATED_DATA/echobin.db: the same code path as echobin_host.py with the real ESP32.
 DB_PATH = DATA_DIR / "echobin.db"
 
 
-def write_level_to_db(stamp, bin_name, pct, mm):
+def store():
+    return state["store"]
+
+
+def engine():
+    return state["notifier"].engine
+
+
+def record_level(bin_name, pct, kind="LEVEL", write_row=True):
+    """Store a simulated reading and evaluate its alert. Returns (kind, alert_id) or None."""
+    mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
     try:
-        sys.path.insert(0, str(ROOT / "dashboard"))
-        import echobin_db                         # dashboard/echobin_db.py, unchanged
-        conn = echobin_db.connect(DB_PATH)
-        try:
-            with conn:
-                conn.execute("INSERT INTO bin_levels(ts, kind, bin, percent, distance_mm) "
-                             "VALUES(?,?,?,?,?)", (stamp, "LEVEL", bin_name, pct, mm))
-        finally:
-            conn.close()
-        return True
-    except Exception as exc:                      # dashboard missing: fall back to the CSV
-        print(f"[SIM] Could not write level to {DB_PATH.name} ({type(exc).__name__}: {exc}); using CSV")
-        return False
+        decision = services.record_level(store(), bin_name, pct, mm, engine=engine(), kind=kind,
+                                         source="simulator", write_row=write_row)
+    except Exception as exc:
+        services.report_error(store(), "database", f"Simulated reading not stored ({exc})")
+        return None
+    if decision:
+        state["notifier"].wake()
+    return decision
 
 
 def level_heartbeat():
-    """Like the firmware's periodic reports: re-send every known level once a minute,
-    so bins that did not change don't show as 'Sensor silent' on the dashboard."""
+    """Simulator heartbeat every 30 s. Like the firmware's periodic reports, every known
+    level is stored again once a minute, so unchanged bins don't look silent on the
+    dashboard; each repeat also lets the alert engine send reminders."""
+    tick = 0
     while True:
-        time.sleep(60)
+        time.sleep(30)
+        tick += 1
+        try:
+            services.heartbeat(store(), "simulator", "ok",
+                               f"Running ({state['classifier'].mode} mode)")
+        except Exception as exc:
+            print(f"[SIM] heartbeat not stored ({type(exc).__name__}: {exc})")
+        if tick % 2:
+            continue
         with lock:
             current = dict(state["last_pct"])
-        stamp = time.strftime(TS)
         for b, pct in current.items():
-            mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
-            write_level_to_db(stamp, b, pct, mm)
-            telegram_update(b, pct)
+            record_level(b, pct)
 
 
 lock = threading.Lock()
 state = {"last_pct": {}, "classifier": None, "reason": "", "alert_armed": {b: True for b in BINS},
-         "telegram": False, "wokwi": False, "topic": MQTT_TOPIC, "mqtt_host": MQTT_HOST,
+         "telegram": False, "store": None, "notifier": None, "wokwi": False, "topic": MQTT_TOPIC, "mqtt_host": MQTT_HOST,
          "public": False, "teach": True, "dashboard_url": "http://localhost:8501"}
 MAX_UPLOAD = 10_000_000          # bytes; a 1.4 s live-mic WAV is about 0.13 MB
 
@@ -204,10 +219,36 @@ def _csv_rows(path, skip):
     return len(rows), rows[skip:skip + EXPORT_MAX_ROWS]
 
 
+EXPORT_TABLES = {          # table -> (id column for incremental copy or None for a snapshot)
+    "detections": "id", "events": "id", "bin_levels": "id", "review_log": "id",
+    "alerts": None, "notifications": None, "collections": None, "bin_state": None,
+    "heartbeats": None,
+}
+SNAPSHOT_ROWS = 2000       # newest rows of each snapshot table
+
+
+def _tables(conn, num):
+    out = {}
+    for table, key in EXPORT_TABLES.items():
+        if key:
+            cur = conn.execute(f"SELECT * FROM {table} WHERE id > ? ORDER BY id LIMIT ?",
+                               (num(f"{table}_id"), EXPORT_MAX_ROWS))
+        else:
+            order = "ORDER BY rowid DESC" if table != "heartbeats" else ""
+            cur = conn.execute(f"SELECT * FROM {table} {order} LIMIT {SNAPSHOT_ROWS}")
+        out[table] = {"columns": [d[0] for d in cur.description],
+                      "rows": [list(r) for r in cur.fetchall()]}
+    return out
+
+
 def dashboard_export(query):
     """Read-only copy of the SIMULATED data for a dashboard that runs somewhere else
-    (for example the Streamlit website). Pass the counts you already have to get only
-    the new rows: ?det=<rows>&lvl=<rows>&lvl_id=<last database id>."""
+    (for example the Streamlit website).
+
+    New dashboards read "tables": every table of the shared database, copied incrementally
+    (?detections_id=<last id>&events_id=...) or as a snapshot (alerts, notifications...).
+    The older keys (detections, levels_csv, levels_db, telegram_log) stay, in their old
+    format, so a dashboard that was not updated yet keeps working."""
     from urllib.parse import parse_qs
 
     def num(name):
@@ -219,7 +260,7 @@ def dashboard_export(query):
     with lock:
         det_total, det = _csv_rows(DET_CSV, num("det"))
         lvl_total, lvl = _csv_rows(LEV_CSV, num("lvl"))
-        lvl_db, last_id = [], num("lvl_id")
+        lvl_db, last_id, tables = [], num("lvl_id"), {}
         if DB_PATH.exists():
             import sqlite3
             conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
@@ -227,7 +268,10 @@ def dashboard_export(query):
                 lvl_db = conn.execute(
                     "SELECT id, ts, kind, bin, percent, distance_mm FROM bin_levels "
                     "WHERE id > ? ORDER BY id LIMIT ?", (last_id, EXPORT_MAX_ROWS)).fetchall()
-            except sqlite3.Error:
+                if "tables" in parse_qs(query).get("want", []):
+                    tables = _tables(conn, num)
+            except sqlite3.Error as exc:
+                print(f"[SIM] export could not read the database ({exc})")
                 lvl_db = []
             finally:
                 conn.close()
@@ -236,16 +280,57 @@ def dashboard_export(query):
         with open(TELEGRAM_LOG, newline="", encoding="utf-8", errors="replace") as f:
             tg_log = list(csv.reader(f))[1:][-EXPORT_MAX_ROWS:]
     now = time.time()
-    return {"simulated": True, "session": session_id(), "server_time": time.strftime(TS),
-            "server_epoch": round(now, 3),
-            "server_utc_offset": time.localtime(now).tm_gmtoff,   # seconds east of UTC
-            "telegram_log": tg_log,
-            "mode": state["classifier"].mode, "telegram": state["telegram"],
-            "full_alert": FULL_ALERT_PERCENT, "full_reset": FULL_ALERT_RESET_PERCENT,
-            "conf_min": CONF_MIN,
-            "detections": det, "detections_total": det_total,
-            "levels_csv": lvl, "levels_csv_total": lvl_total,
-            "levels_db": [list(r) for r in lvl_db]}
+    out = {"simulated": True, "session": session_id(), "server_time": time.strftime(TS),
+           "server_epoch": round(now, 3),
+           "server_utc_offset": time.localtime(now).tm_gmtoff,   # seconds east of UTC
+           "telegram_log": tg_log,
+           "mode": state["classifier"].mode, "telegram": state["telegram"],
+           "full_alert": FULL_ALERT_PERCENT, "full_reset": FULL_ALERT_RESET_PERCENT,
+           "emptied_percent": settings.emptied_percent,
+           "conf_min": CONF_MIN, "review_confidence": settings.review_confidence,
+           "admin_actions": bool(admin_key()),
+           # old format: four / five columns, without the detection id
+           "detections": [r[:4] for r in det], "detections_total": det_total,
+           "levels_csv": [r[:5] for r in lvl], "levels_csv_total": lvl_total,
+           "levels_db": [list(r) for r in lvl_db]}
+    if tables:
+        out["tables"] = tables
+    return out
+
+
+def store_heartbeats():
+    cols = ["component", "state", "detail", "error", "last_seen_epoch", "last_ok_epoch",
+            "last_error_epoch", "updated_ts"]
+    return [dict(zip(cols, r)) for r in store().read(f"SELECT {', '.join(cols)} FROM heartbeats")]
+
+
+def admin_key():
+    return os.environ.get("ECHOBIN_ADMIN_API_KEY", "").strip()
+
+
+def admin_alert_action(body):
+    """POST /api/admin/alert from the dashboard: acknowledge, start emptying or resolve an
+    alert. Needs ECHOBIN_ADMIN_API_KEY on both sides; without it the endpoint is closed."""
+    import hmac
+    key = admin_key()
+    if not key:
+        return 403, {"ok": False, "error": "Alert actions are turned off on this simulator "
+                                           "(ECHOBIN_ADMIN_API_KEY is not set)."}
+    if not hmac.compare_digest(str(body.get("key", "")).encode(), key.encode()):
+        time.sleep(1)
+        return 403, {"ok": False, "error": "Wrong admin key."}
+    action, by = body.get("action"), str(body.get("by", ""))[:60]
+    try:
+        alert_id = int(body.get("alert_id"))
+    except (TypeError, ValueError):
+        return 400, {"ok": False, "error": "alert_id must be a number"}
+    do = {"acknowledge": engine().acknowledge, "start": engine().start_emptying,
+          "resolve": engine().resolve}.get(action)
+    if do is None:
+        return 400, {"ok": False, "error": "action must be acknowledge, start or resolve"}
+    ok, message = do(alert_id, by)
+    state["notifier"].wake()
+    return 200, {"ok": ok, "message": message}
 
 
 def append_row(path, header, row):
@@ -290,43 +375,29 @@ def telegram_wanted(flag):
                 and os.environ.get("ECHOBIN_TELEGRAM_CHAT_ID", "").strip())
 
 
-def telegram_start():
-    """--telegram: run the same worker bot as `echobin_host.py live` (FULL, REMINDER and
-    EMPTIED messages, the "I'm on it" button and /status), fed with the simulated levels.
+def telegram_start(want):
+    """Runs the same worker bot as `echobin_host.py live` (FULL, REMINDER and EMPTIED
+    messages, the "I'm on it" button, /status and /report), fed with the simulated levels.
     Only ONE program may listen for /status per bot token, so don't run this at the same
-    time as echobin_host.py live or telegram_demo.py with the same bot."""
-    try:
-        sys.path.insert(0, str(ROOT))
-        from echobin_telegram import WorkerNotifier   # reuse, do not copy the token logic
-        notifier = WorkerNotifier.from_env()
-        fake_api = os.environ.get("ECHOBIN_TELEGRAM_API_BASE", "").strip()
-        if fake_api:                                  # for tests with a fake Telegram server
-            notifier.api_base = fake_api.rstrip("/")
-        notifier.log_file = str(TELEGRAM_LOG)
-        if not notifier.enabled:
-            print("Telegram not configured; set ECHOBIN_TELEGRAM_BOT_TOKEN and "
-                  "ECHOBIN_TELEGRAM_CHAT_ID to enable phone alerts.")
-            return None
-        notifier.start()
-        return notifier
-    except Exception as exc:
-        print(f"Telegram bot could not start ({type(exc).__name__}: {exc}). "
-              "echobin_telegram.py must sit in the folder above sim_demo/.")
-        return None
-
-
-def telegram_update(bin_name, pct):
-    """Every simulated level reading goes to the bot; it decides what to send (one FULL
-    alert per filling, reminders while full, EMPTIED once it is emptied). Returns the kind
-    of message it queued, or None."""
-    notifier = state.get("notifier")
-    if notifier is not None:
-        return notifier.update(bin_name, pct)
-    return None
+    time as echobin_host.py live or telegram_demo.py with the same bot.
+    Always returns a notifier: without Telegram it still runs the alert engine, and its
+    messages are recorded as "not_configured" (never as sent)."""
+    sys.path.insert(0, str(ROOT))
+    from echobin_telegram import WorkerNotifier   # reuse, do not copy the token logic
+    notifier = WorkerNotifier.from_env(store=store()) if want else WorkerNotifier(store=store())
+    fake_api = os.environ.get("ECHOBIN_TELEGRAM_API_BASE", "").strip()
+    if fake_api:                                  # for tests with a fake Telegram server
+        notifier.api_base = fake_api.rstrip("/")
+    notifier.log_file = str(TELEGRAM_LOG)
+    if want and not notifier.enabled:
+        print("Telegram not configured; set ECHOBIN_TELEGRAM_BOT_TOKEN and "
+              "ECHOBIN_TELEGRAM_CHAT_ID to enable phone alerts.")
+    notifier.start()                              # records "not configured" when it is off
+    return notifier
 
 
 def telegram(bin_name, pct):
-    if state.get("notifier") is None:
+    if not state["telegram"]:
         print(f"[SIM] Telegram is OFF, so no message was sent for {bin_name} {pct}%. Set "
               "ECHOBIN_TELEGRAM_BOT_TOKEN and ECHOBIN_TELEGRAM_CHAT_ID (or pass --telegram).")
 
@@ -374,7 +445,8 @@ class Handler(BaseHTTPRequestHandler):
                                "data_dir": "sim_demo/SIMULATED_DATA" if state["public"] else str(DATA_DIR),
                                "full_alert": FULL_ALERT_PERCENT,
                                "telegram": state["telegram"],
-                               "wokwi": state["wokwi"], "topic": state["topic"]})
+                               "wokwi": state["wokwi"], "topic": state["topic"],
+                               "health": health.overview(store_heartbeats(), mode="simulator")})
         if path == "/api/samples":
             return self._json(list_samples())
         if path == "/api/train_counts":
@@ -396,10 +468,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _classify_and_reply(self, p, folder, sample_name, source):
         t0 = time.time()
+        uid = services.new_uid()
         with lock:
             try:
                 r = state["classifier"].classify(p, folder_label=folder)
+                if not r.get("predicted") or r.get("confidence") is None:
+                    raise ValueError("the classifier returned no prediction or confidence")
             except Exception as exc:
+                services.report_error(store(), "classifier",
+                                      f"Classification failed for {sample_name} "
+                                      f"({type(exc).__name__}: {exc})", uid)
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
             r["bin"] = to_bin(r["predicted"], r["confidence"])
             r["mode"] = state["classifier"].mode
@@ -407,12 +485,37 @@ class Handler(BaseHTTPRequestHandler):
             r["folder_label"] = folder
             r["source"] = source
             r["seconds"] = round(time.time() - t0, 2)
-            append_row(DET_CSV, ["time", "predicted", "confidence", "sent_to_bin"],
-                       [time.strftime(TS), r["predicted"], f"{r['confidence']:.3f}", r["bin"]])
+            r["uid"] = uid
+            stamp = time.strftime(TS)
+            append_row(DET_CSV, ["time", "predicted", "confidence", "sent_to_bin", "uid"],
+                       [stamp, r["predicted"], f"{r['confidence']:.3f}", r["bin"], uid])
+            try:
+                # scripted mode has no real model scores, so none are stored
+                services.record_detection(
+                    store(), r["predicted"], r["confidence"], r["bin"], source="simulator",
+                    uid=uid, ts=stamp, probs=r["probs"] if r["mode"] == "model" else None,
+                    audio_ref=None if (state["public"] and source == "live mic") else sample_name,
+                    captured_detail=f"SIMULATED: {source} {sample_name}",
+                    sort_status="simulated")
+                if r["mode"] == "model":
+                    services.heartbeat(store(), "classifier", "ok",
+                                       f"Last result {r['predicted']} at {r['confidence']:.0%}")
+                else:
+                    services.heartbeat(store(), "classifier", "off", "SCRIPTED mode: no AI "
+                                       "runs, labels come from the sample folder")
+            except Exception as exc:
+                services.report_error(store(), "database", f"Detection not stored ({exc})", uid)
         print(f"[SIM] {r['sample']}: {r['predicted'].upper()} ({r['confidence']:.0%}) "
-              f"-> bin {r['bin']}  [{r['mode']}, {source}]")
+              f"-> bin {r['bin']}  [{r['mode']}, {source}]  {uid}")
         if state["wokwi"]:
             r["wokwi"] = send_to_wokwi(r)
+            services.sort_sent(store(), uid, r["wokwi"]["sent"],
+                               ("Sent to the Wokwi servo simulation over MQTT: " if r["wokwi"]["sent"]
+                                else "Wokwi MQTT broker not reachable: ") + r["wokwi"]["line"],
+                               status="simulated" if r["wokwi"]["sent"] else "failed")
+        else:
+            services.record_event(store(), "sort_not_sent", "SIMULATED: no hardware connected; "
+                                  "the browser animation shows the chute", uid, "simulator")
         return self._json(r)
 
     def do_POST(self):
@@ -507,36 +610,40 @@ class Handler(BaseHTTPRequestHandler):
             folder = p.parent.name if p.parent != SAMPLES else ""
             return self._classify_and_reply(p, folder, p.relative_to(SAMPLES).as_posix(), "recorded WAV")
 
+        if self.path == "/api/admin/alert":
+            code, reply = admin_alert_action(body)
+            return self._json(reply, code)
+
         if self.path == "/api/levels":
             levels = body.get("levels", {})
             alerts = []
-            stamp = time.strftime(TS)
             with lock:
                 for b in BINS:
                     if b not in levels:
                         continue
-                    pct = max(0, min(100, int(round(float(levels[b])))))
-                    mm = int(SIM_EMPTY_MM - (SIM_EMPTY_MM - SIM_FULL_MM) * pct / 100)
-                    hdr = ["time", "type", "bin", "percent", "distance_mm"]
-                    if state["last_pct"].get(b) != pct:          # only bins that changed
-                        state["last_pct"][b] = pct
-                        if not write_level_to_db(stamp, b, pct, mm):
-                            append_row(LEV_CSV, hdr, [stamp, "LEVEL", b, pct, mm])
-                    # The same check as a real reading: the bot sees every level.
-                    sent = telegram_update(b, pct)
+                    try:
+                        pct = max(0, min(100, int(round(float(levels[b])))))
+                    except (TypeError, ValueError):
+                        continue
+                    changed = state["last_pct"].get(b) != pct
+                    state["last_pct"][b] = pct
+                    # The same path as a real reading: stored only when it changed, but the
+                    # alert engine sees every reading (reminders need repeats).
+                    decision = record_level(b, pct, write_row=changed)
+                    sent = decision[0] if decision else None
                     if sent:
-                        print(f"[SIM] Telegram {sent} message queued: {b} bin {pct}%")
+                        print(f"[SIM] Alert #{decision[1]}: {sent} message queued: {b} bin {pct}%")
                     if pct >= FULL_ALERT_PERCENT and state["alert_armed"][b]:
-                        # firmware-style FULL record for the dashboard (re-armed at 75%)
+                        # firmware-style FULL sensor record (re-armed at 75%)
                         state["alert_armed"][b] = False
-                        append_row(LEV_CSV, hdr, [stamp, "FULL", b, pct, mm])
+                        record_level(b, pct, kind="FULL")
                         print(f"[SIM] FULL ALERT: {b} bin {pct}% (simulated level)")
-                        if state.get("notifier") is None:
+                        if not state["telegram"]:
                             alerts.append({"bin": b, "percent": pct})
                             telegram(b, pct)
                     elif pct <= FULL_ALERT_RESET_PERCENT:
                         state["alert_armed"][b] = True
-                    if sent == "FULL":                   # page toast = a real Telegram alert
+                    if sent == "FULL" and state["telegram"]:   # page toast = a real alert
                         alerts.append({"bin": b, "percent": pct})
             return self._json({"alerts": alerts})
 
@@ -583,10 +690,16 @@ def main():
             picked = model_path_for(ACTIVE_FILE.read_text().strip())
             if picked:
                 model = picked
+    state["store"] = Store(DB_PATH)
     state["classifier"], state["reason"] = load_classifier(model, args.scripted)
-    want_telegram = telegram_wanted(args.telegram)
-    state["notifier"] = telegram_start() if want_telegram else None
-    state["telegram"] = state["notifier"] is not None
+    services.heartbeat(state["store"], "classifier",
+                       "ok" if state["classifier"].mode == "model" else "off",
+                       state["reason"] if state["classifier"].mode == "model" else
+                       f"SCRIPTED mode: no AI runs, labels come from the sample folder "
+                       f"({state['reason']})")
+    services.heartbeat(state["store"], "simulator", "ok", "Started")
+    state["notifier"] = telegram_start(telegram_wanted(args.telegram))
+    state["telegram"] = state["notifier"].enabled
     print("Telegram alerts: " + ("ON (FULL at %d%%, re-armed after emptying)" % FULL_ALERT_PERCENT
                                  if state["telegram"] else "OFF"))
     state["wokwi"], state["topic"], state["mqtt_host"] = args.wokwi, args.topic, args.mqtt_host

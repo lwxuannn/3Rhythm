@@ -110,13 +110,20 @@ python sim_demo/sim_server.py
 Good to know:
 
 - Only one program may run the bot at a time. Stop `telegram_demo.py` or `echobin_host.py live` on your laptop while the online simulator uses the same bot, otherwise `/status` and the "I'm on it" button stop answering (alerts are still sent). The simulator's log says `another program is already polling this bot` when this happens.
-- The free Render plan sleeps after about 15 minutes without visitors. A sleeping simulator sends nothing, including reminders; moving a slider or opening the dashboard wakes it. After a restart it forgets which bins already alerted, so a bin that is still full alerts once more.
+- The free Render plan sleeps after about 15 minutes without visitors. A sleeping simulator sends nothing, including reminders; moving a slider or opening the dashboard wakes it. Render's disk is wiped on restart, so the simulator starts with no open alerts and a bin that is still full alerts once more. (On a laptop the alerts are kept in `sim_demo/SIMULATED_DATA/echobin.db`.)
+- Streamlit Community Cloud has no background worker, so the website dashboard never sends Telegram itself. The bot always runs in the program that receives the readings: the simulator, or `echobin_host.py live`.
 - The online simulator is public: anyone with its link can move a slider and make the bot post in your group. Use a test group for demos.
 - Check it any time with `python sim_demo/test_telegram_alerts.py`. It runs the simulator against a fake Telegram, so nothing is posted.
 
+## How an alert moves (since December 2026)
+
+Each full bin is one alert with an id, stored in `echobin.db`: **New** (message sent) → **Acknowledged** (an admin pressed Acknowledge on the dashboard) → **Emptying in progress** (a worker pressed "I'm on it", or an admin assigned it) → **Resolved** (the sensor reads 30% or less, or an admin pressed Mark emptied). Reminders pause for 60 minutes after Acknowledge or "I'm on it". A bin marked emptied by hand can alert again only after its sensor reads 30% or less, so it never spams the group.
+
+Every message is stored with its real result: Sent (with Telegram's message id), Failed (with Telegram's reason), Not sent: Telegram off, or Not sent: too late. The dashboard's **Alerts** page shows all of it. `/report` in the group (or `python echobin_telegram.py report`) sends today's summary; set `ECHOBIN_DAILY_REPORT_HOUR=20` for one every evening.
+
 ## Alerts page on the dashboard
 
-Put `dashboard/alert_stats.py` and `dashboard/app_pages/Alerts.py` in the repo (same folders). Start the dashboard as usual, sign in on the main page, then open **Alerts** in the sidebar. It shows how many alerts were sent, which bins are still waiting, who responded, and the average minutes from "full" to "emptied". Run the dashboard from the same folder where `telegram_alerts.csv` is written (or set `ECHOBIN_DATA_DIR`).
+Start the dashboard as usual, sign in, then open **Alerts** in the sidebar: open alerts with their buttons, the alert history with response and emptying times, and the message delivery log. Run the dashboard from the same folder as `echobin_host.py live` (or set `ECHOBIN_DATA_DIR` to that folder), because both use the same `echobin.db`.
 
 ## Something went wrong?
 

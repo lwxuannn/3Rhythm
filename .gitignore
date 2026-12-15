@@ -24,3 +24,13 @@ sim_demo/*_err.txt
 # Online demo upload folder (made by sim_demo/deploy/make_space.py)
 sim_demo/deploy/space/
 sim_demo/deploy/render_bundle/
+
+# Runtime data of echobin_host.py / the dashboard (personal recordings and logs: never commit)
+echobin.db
+echobin.db-wal
+echobin.db-shm
+echobin.db.backup-*
+detections.csv
+bin_levels.csv
+telegram_alerts.csv
+clips/

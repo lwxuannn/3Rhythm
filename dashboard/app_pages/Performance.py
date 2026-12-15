@@ -9,10 +9,43 @@ import shell
 import theme
 import ui
 from charts import chart
+from echobin_core.config import settings
 
 auth.require_login(auth.PERFORMANCE_PAGE)
 
 MIN_CHECKED = 10       # fewer checked items than this give no useful estimate
+
+
+def _fmt(x):
+    return "—" if x is None else f"{x * 100:.0f}%"
+
+
+def model_quality(period):
+    """Precision, recall and F1 of the model's top guess, from verified items only."""
+    m = data.get("model_metrics", period.start)
+    with ui.panel("model", "Model quality on verified items"):
+        if not m["n"]:
+            st.caption("Shown once items from this period are reviewed. Unreviewed items never "
+                       "count, so nothing is assumed to be right.")
+            return
+        if not m["enough"]:
+            st.warning(f"Only {m['n']} verified items in this period; at least "
+                       f"{settings.min_verified} are needed before these numbers mean much.",
+                       icon=":material/info:")
+        ui.kpis([("Verified items", m["n"], f"{m['incorrect']} guessed wrong"),
+                 ("Guess accuracy", _fmt(m["accuracy"]), "Top guess = true material",
+                  "The model's top guess against the true material, before the reject rule.")])
+        st.dataframe(pd.DataFrame([
+            {"Material": c.title(), "Precision": _fmt(v["precision"]), "Recall": _fmt(v["recall"]),
+             "F1": _fmt(v["f1"]), "Verified items": v["support"], "Guessed": v["predicted"]}
+            for c, v in m["per_class"].items()]), hide_index=True,
+            alt="Precision, recall and F1 per material, from verified items")
+        st.caption("Precision: of the items guessed as this material, the share that were. "
+                   "Recall: of the items that were this material, the share guessed right. "
+                   "Model confidence is not the same as measured accuracy.")
+        if m["common_mistakes"]:
+            st.caption("Most common mistakes: " + "; ".join(
+                f"{t} heard as {p} ({n})" for t, p, n in m["common_mistakes"][:3]) + ".")
 
 
 def body():
@@ -66,6 +99,8 @@ def body():
             chart(hist.rename("Items").rename(index=lambda x: x.replace("00-", "0-")), key="confidence", height=270,
                   alt="Number of items per confidence range")
             st.caption("Items below the threshold (40% unless changed) are rejected.")
+
+    model_quality(period)
 
     cm = data.get("confusion", period.start)
     if cm.values.sum():

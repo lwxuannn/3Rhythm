@@ -56,6 +56,7 @@ def refresh():
     if fetch:
         fetch()
     now = (str(folder()), *map(_stamp, files()), (folder() / "echobin.db").exists())
+    # (the CSV import below is a no-op for rows the host already wrote with a detection id)
     if st.session_state.get("synced") == now:
         return
     conn = connect()
@@ -75,10 +76,55 @@ def _query(path, stamp, name, args):
         conn.close()
 
 
+def db_stamp():
+    """Changes whenever the database does. With WAL, new rows sit in echobin.db-wal until a
+    checkpoint, so that file counts too."""
+    path = folder() / "echobin.db"
+    return _stamp(path), _stamp(path.with_name("echobin.db-wal"))
+
+
 def get(name, *args):
     """Result of echobin_db.<name>(conn, *args), kept until the database changes."""
-    path = folder() / "echobin.db"
-    return _query(str(path), _stamp(path), name, args)
+    return _query(str(folder() / "echobin.db"), db_stamp(), name, args)
+
+
+def simulator_mode():
+    return bool(st.session_state.get("data_source"))
+
+
+def alert_action(alert_id, action, by):
+    """Acknowledge / start emptying / resolve. Laptop: straight into the shared database
+    (the host's Telegram bot sends the message). Website: through the simulator, which owns
+    the alert. Returns (ok, message)."""
+    src = st.session_state.get("data_source")
+    if src:
+        import sim_link
+        return sim_link.admin_action(src["url"], alert_id, action, by)
+    from echobin_core.alerts import AlertEngine
+    from echobin_core.store import ConnStore
+    conn = connect()
+    try:
+        engine = AlertEngine(ConnStore(conn), channel_enabled=None)
+        do = {"acknowledge": engine.acknowledge, "start": engine.start_emptying,
+              "resolve": engine.resolve}[action]
+        return do(int(alert_id), by)
+    finally:
+        conn.close()
+
+
+def database_check():
+    """(ok, detail): can the dashboard open and read echobin.db right now?"""
+    import sqlite3
+    try:
+        conn = connect()
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM detections").fetchone()[0]
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            conn.close()
+        return True, f"echobin.db readable, schema version {version}, {n} detections"
+    except sqlite3.Error as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 
 def period():

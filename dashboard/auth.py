@@ -15,6 +15,8 @@ REVIEW_PAGE = "app_pages/Review.py"
 PERFORMANCE_PAGE = "app_pages/Performance.py"
 ALERTS_PAGE = "app_pages/Alerts.py"
 SYSTEM_PAGE = "app_pages/System.py"
+HISTORY_PAGE = "app_pages/History.py"
+REPORTS_PAGE = "app_pages/Reports.py"
 
 
 def _password():

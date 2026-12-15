@@ -6,8 +6,9 @@ import pandas as pd
 import streamlit as st
 
 import echobin_db as db
+from echobin_core.config import settings
 
-FULL_PERCENT = 80      # same as FULL_ALERT_PERCENT in the firmware
+FULL_PERCENT = settings.alert_percent   # 80, same as FULL_ALERT_PERCENT in the firmware
 WARN_PERCENT = 60
 STALE_SECONDS = 180    # readings are stored once a minute, so allow a few missed ones
 
@@ -119,3 +120,12 @@ def share_bar(counts):
         for name, n in counts.items() if n) + "</div>")
     rows([(f"{swatch(name)}{esc(label[name])}", f"<b>{n}</b><small>{n / total * 100:.0f}%</small>", "")
           for name, n in counts.items()])
+
+
+HEALTH_STATE = {"online": "ok", "stale": "warn", "offline": "bad", "error": "bad",
+                "unknown": "", "na": ""}
+
+
+def admin_name():
+    """Name recorded with an administrator's action (there is one shared admin password)."""
+    return st.session_state.get("admin_name") or "Administrator"

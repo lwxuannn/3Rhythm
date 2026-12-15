@@ -13,10 +13,12 @@ For the admin only (not for users). Shows how well the sorter is doing and how f
 | Sign in | `/Login` | Admin password |
 | Overview | `/Dashboard` | Items detected, classified and rejected, verified accuracy, bin levels, latest items, activity, material distribution |
 | Bins | `/Bins` | Current % per bin, status, last update, history, full-bin readings |
-| Review | `/Review` | Say what items really were (one at a time or in a table), verified accuracy per material, CSV export |
-| Performance | `/Performance` | Materials, rejection rate, verified accuracy and confidence over time, estimate of items in the right bin |
-| Alerts | `/Alerts` | Telegram alerts, reminders, worker responses and how fast bins were emptied |
-| System | `/System` | Simulator or recorder link, ESP32, last sound, bin sensors, and what needs attention |
+| Review | `/Review` | Confirm, correct or flag ("Can't tell") what items really were, low-confidence filter, review history, verified dataset export |
+| History | `/History` | Every detection with its id, sorting status and review; select one for its audit trail |
+| Performance | `/Performance` | Materials, rejection rate, verified accuracy, confidence, precision/recall/F1 from verified items |
+| Alerts | `/Alerts` | Open alerts with Acknowledge / Emptying in progress / Mark emptied, alert history, Telegram delivery log |
+| System | `/System` | Health of every component from heartbeats (Online, Stale, Offline, Error, Unknown, Not available), service errors |
+| Reports | `/Reports` | Date range summary in the Telegram report format, detections per day, CSV/ZIP export of every table |
 
 ### What the numbers mean
 
@@ -54,7 +56,7 @@ How the link works: the simulator (`sim_demo/sim_server.py`) has a read-only end
 
 - **Times** are Malaysia time (UTC+8) everywhere: drop times, "x min ago", charts, periods and alerts. "Last update" under the page title is the simulator's own clock at its last successful answer, so it stops when the simulator cannot be reached.
 - **No made-up data.** If the simulator is asleep the page says "Waking up the simulator", keeps the last data it received and tries again on every refresh. The free online simulator sleeps after 15 minutes without visitors; opening https://echobin.onrender.com wakes it up in about a minute. When it restarts, its data starts empty and the dashboard starts over too (reviews saved on the website are lost then).
-- **Alerts page.** FULL when a bin slider passes 80%, EMPTIED when it goes back to 75% or lower. These rows say "Simulator alert (no Telegram message sent)". If the simulator has Telegram on (its bot token and chat id are set, or it runs with `--telegram`), the page shows the bot's real message log instead (Sent / Failed).
+- **Alerts page.** The simulator's alert lifecycle and delivery log are copied as they are: "Sent" only when Telegram accepted the message, "Not sent: Telegram off" when the simulator has no bot token. An older simulator without the shared services still gets the old view.
 
 Use it with the simulator on your own laptop:
 
@@ -80,13 +82,25 @@ The public website cannot reach `127.0.0.1` on your laptop, so the website uses 
 | `theme.py`, `style.css` | Light and dark colours, logo, page header, light / dark switch; all style rules (see `DESIGN.md`) |
 | `ui.py`, `charts.py` | Shared cards, bin levels, rows and charts |
 | `auth.py` | Password check and log out |
-| `telemetry.py` | System status |
+| `telemetry.py` | System evidence worked out from data age |
 | `echobin_db.py`, `alert_stats.py`, `sim_link.py` | Database, alert log, simulator link |
 | `tests/` | `python -m unittest discover dashboard/tests` |
 
 ## Database
 
-`echobin.db` has three tables: `detections` (one row per drop, with an optional `true_label` from the review), `bin_levels` (at most one reading per bin per minute, plus every FULL alert) and `import_state` (remembers how much of each CSV was imported). Deleting the CSVs does not delete history. Deleting `echobin.db` does, so back it up before the demo.
+`echobin.db` is shared with `echobin_host.py live` and the simulator. The schema, its automatic
+upgrade (with a backup copy first) and every table are described in `echobin_core/store.py` and
+[docs/ARCHITECTURE_AND_AUDIT.md](../docs/ARCHITECTURE_AND_AUDIT.md). The CSV files are still
+imported (rows the host already wrote are skipped by their detection id). Deleting `echobin.db`
+deletes history, so back it up before the demo.
+
+## Alert actions on the website
+
+On the laptop (`app.py`) the Alerts page writes straight into the shared database and the host's
+Telegram bot announces the change. On the website the simulator owns the alerts, so the buttons
+call the simulator: set the same `ECHOBIN_ADMIN_API_KEY` as an app secret and in the simulator's
+environment. Without it the buttons are disabled and say why; workers can still press "I'm on it"
+in Telegram.
 
 ## Notes
 
