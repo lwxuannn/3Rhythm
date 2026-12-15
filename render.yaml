@@ -16,3 +16,9 @@ services:
         value: "1"
       - key: ECHOBIN_YAMNET_TFLITE
         value: yamnet/yamnet_embed_1s.tflite
+      # Telegram bin-full alerts. Values are typed in Render's dashboard, never in this file
+      # (sync: false). With both set, the simulator sends real alerts; leave them empty for none.
+      - key: ECHOBIN_TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ECHOBIN_TELEGRAM_CHAT_ID
+        sync: false

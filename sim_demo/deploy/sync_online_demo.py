@@ -3,13 +3,14 @@
 3Rhythm Simulator - copy your latest simulator code into online_demo/ (the folder Render runs).
 
 Render deploys online_demo/ from the main branch. After you change anything in sim_demo/
-(or dashboard/echobin_db.py), run this, then commit and push to main:
+(or dashboard/echobin_db.py or echobin_telegram.py), run this, then commit and push to main:
 
   python sim_demo/deploy/sync_online_demo.py          # copy the changes
   python sim_demo/deploy/sync_online_demo.py --check  # only report what is out of date
 
 SIMULATION ONLY: copies a fixed list of files, so firmware, secrets.h, passwords,
-recordings and Telegram settings are never included.
+recordings and Telegram settings are never included. The bot token and chat id live only
+in Render's environment settings.
 """
 import filecmp
 import shutil
@@ -23,6 +24,7 @@ OUT = ROOT / "online_demo"
 FILES = {                                    # source -> path inside online_demo/
     ROOT / "model_v2.joblib": "model_v2.joblib",
     ROOT / "dashboard" / "echobin_db.py": "dashboard/echobin_db.py",
+    ROOT / "echobin_telegram.py": "echobin_telegram.py",   # the bot CODE only, no token
     SIM / "sim_server.py": "sim_demo/sim_server.py",
     SIM / "sim_classifier.py": "sim_demo/sim_classifier.py",
     SIM / "sim_trainer.py": "sim_demo/sim_trainer.py",

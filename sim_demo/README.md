@@ -9,7 +9,7 @@
 | Two door servos and the chute servo | Animated on the page, with the firmware's angles and timings |
 | Item falling into the bin | Animation only: no gravity, collisions, servo torque or jams |
 | 5 × VL53L0X through the TCA9548A | Sliders on the page |
-| Telegram alert at 80 % | On-page "simulated Telegram" pop-up; real Telegram only with `--telegram` |
+| Telegram alert at 80 % | Real Telegram message when `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID` are set (or `--telegram`); otherwise an on-page "simulated" pop-up |
 | Streamlit admin dashboard | The real dashboard, reading `SIMULATED_DATA/` |
 
 ## 1. Add recorded sounds
@@ -45,7 +45,7 @@ Options:
 |---|---|
 | `--fresh` | Moves the old `SIMULATED_DATA/` aside (renamed, not deleted) and starts empty |
 | `--scripted` | No AI. The label is the sample's folder name. The page shows a purple **SCRIPTED – NO AI** badge |
-| `--telegram` | Runs the real worker bot on the simulated levels: FULL, REMINDER and EMPTIED messages, the "I'm on it" button and /status (needs `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID`). Only one program may listen for /status per bot token, so don't run it together with `echobin_host.py live` or `telegram_demo.py` on the same bot. For tests, `ECHOBIN_TELEGRAM_API_BASE` points the bot at a fake Telegram server. |
+| `--telegram` | Not needed when `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID` are both set: the simulator then turns the bot on by itself (`ECHOBIN_TELEGRAM=0` keeps it off). Runs the real worker bot on the simulated levels: FULL, REMINDER and EMPTIED messages, the "I'm on it" button and /status (needs `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID`). Only one program may listen for /status per bot token, so don't run it together with `echobin_host.py live` or `telegram_demo.py` on the same bot. For tests, `ECHOBIN_TELEGRAM_API_BASE` points the bot at a fake Telegram server; `python sim_demo/test_telegram_alerts.py` checks the whole alert flow that way. |
 | `--port 8765` | Change the port |
 | `--wokwi` | Also send each result to the Wokwi sketch over public MQTT, so the Wokwi servos move too. See `simulation/wokwi_echobin_mqtt/README.md` |
 
@@ -66,7 +66,7 @@ What is different online (`--public`, or `ECHOBIN_PUBLIC=1`):
 | Live mic | your laptop mic, recordings kept in `live_recordings/` | the visitor's mic, recording deleted after it is classified |
 | Teach the AI panel | on | off (a visitor would change the model for everybody); set `ECHOBIN_ALLOW_TEACH=1` to turn it on |
 | Admin dashboard link | http://localhost:8501 | hidden, or set `ECHOBIN_DASHBOARD_URL` |
-| Telegram / Wokwi | only with `--telegram` / `--wokwi` | same |
+| Telegram / Wokwi | Telegram when its two settings are set (or `--telegram`) / Wokwi only with `--wokwi` | same |
 
 Simulator data written online is lost when the server restarts.
 

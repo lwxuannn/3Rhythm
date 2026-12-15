@@ -93,6 +93,27 @@ set ECHOBIN_REMIND_MINUTES=30
 
 The bot also writes every message it sends to `telegram_alerts.csv` (time, kind, bin, percent, delivered, by).
 
+## Alerts from the 3Rhythm Simulator
+
+The simulator sends the same alerts when you move a bin's fullness slider. Every level goes through the same bot as the real sensors: one alert when a bin reaches 80%, a reminder every 30 minutes while it stays full, and an "emptied" message when it drops to 30% or less (after that the bin can alert again).
+
+**On your laptop:** set the two values from step 4, then start the simulator. Telegram turns on by itself when both are set; the terminal prints `Telegram alerts: ON`.
+
+```
+set ECHOBIN_TELEGRAM_BOT_TOKEN=123456789:AAH-your-real-token
+set ECHOBIN_TELEGRAM_CHAT_ID=-1001234567890
+python sim_demo/sim_server.py
+```
+
+**Online (Render):** open the simulator service on render.com, go to **Environment**, add `ECHOBIN_TELEGRAM_BOT_TOKEN` and `ECHOBIN_TELEGRAM_CHAT_ID` with your values, and save. Render restarts the simulator with alerts on. The values stay in Render's settings, never in GitHub. To turn alerts off again, delete them or add `ECHOBIN_TELEGRAM=0`.
+
+Good to know:
+
+- Only one program may run the bot at a time. Stop `telegram_demo.py` or `echobin_host.py live` on your laptop while the online simulator uses the same bot, otherwise `/status` and the "I'm on it" button stop answering (alerts are still sent). The simulator's log says `another program is already polling this bot` when this happens.
+- The free Render plan sleeps after about 15 minutes without visitors. A sleeping simulator sends nothing, including reminders; moving a slider or opening the dashboard wakes it. After a restart it forgets which bins already alerted, so a bin that is still full alerts once more.
+- The online simulator is public: anyone with its link can move a slider and make the bot post in your group. Use a test group for demos.
+- Check it any time with `python sim_demo/test_telegram_alerts.py`. It runs the simulator against a fake Telegram, so nothing is posted.
+
 ## Alerts page on the dashboard
 
 Put `dashboard/alert_stats.py` and `dashboard/app_pages/Alerts.py` in the repo (same folders). Start the dashboard as usual, sign in on the main page, then open **Alerts** in the sidebar. It shows how many alerts were sent, which bins are still waiting, who responded, and the average minutes from "full" to "emptied". Run the dashboard from the same folder where `telegram_alerts.csv` is written (or set `ECHOBIN_DATA_DIR`).

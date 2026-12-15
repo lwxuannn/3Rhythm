@@ -362,7 +362,9 @@ function showAlert(bin, pct) {
   const t = new Date().toLocaleTimeString();
   $("noAlerts") && $("noAlerts").remove();
   $("alerts").insertAdjacentHTML("afterbegin", `<div><b>${t}</b> – ${bin.toUpperCase()} bin ${pct}% full (simulated level)</div>`);
-  $("toast").textContent = `📱 Telegram alert (simulated): 3Rhythm ${bin} bin is ${pct}% full`;
+  $("toast").textContent = status.telegram
+    ? `📱 Telegram alert sent to the workers' group: 3Rhythm ${bin} bin is ${pct}% full`
+    : `📱 Telegram alert (simulated, Telegram is off): 3Rhythm ${bin} bin is ${pct}% full`;
   $("toast").classList.add("show");
   setTimeout(() => $("toast").classList.remove("show"), 4000);
   log(`FULL ALERT: ${bin} is at least ${FULL}% full (simulated)`, "#ff8a80");

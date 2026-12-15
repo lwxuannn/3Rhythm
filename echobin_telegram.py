@@ -1,13 +1,14 @@
 """
 3Rhythm Telegram bot: tells the workers when a bin must be emptied.
 
-It runs inside `python echobin_host.py live` (see the two small changes in echobin_host.py).
+It runs inside `python echobin_host.py live` (real sensors) and inside the 3Rhythm Simulator
+(sim_demo/sim_server.py, simulated levels): both feed every bin reading to update().
 Python standard library only, nothing to install.
 
 What the workers get in their Telegram group:
-    FULL      a bin reached 80%: "please empty it"
+    FULL      a bin reached 80% or more: one alert, "arrange bin emptying"
     REMINDER  the bin is still full after REMIND_MINUTES (default 30), repeated until emptied
-    EMPTIED   the bin dropped below 30%: "thank you"
+    EMPTIED   the bin dropped to 30% or less: "thank you", and the bin can alert again
 FULL and REMINDER messages have an "I'm on it" button. When a worker presses it, the group
 sees who is emptying the bin and reminders for that bin pause for 60 minutes.
 Anyone in the group can also type /status to see how full every bin is right now.
@@ -31,8 +32,10 @@ import queue
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 API_BASE = "https://api.telegram.org"
 FULL_PERCENT = 80          # same as FULL_ALERT_PERCENT in the firmware
@@ -42,6 +45,8 @@ BIN_ORDER = ["glass", "metal", "plastic", "paper", "reject"]
 ALERT_LOG = "telegram_alerts.csv"
 LOG_HEADER = ["time", "kind", "bin", "percent", "delivered", "by"]
 ACK_MINUTES = 60           # reminders pause this long after a worker presses "I'm on it"
+MYT = timezone(timedelta(hours=8), "MYT")   # message times are Malaysia time, like the dashboard
+SEND_ATTEMPTS = 3          # a message is tried this many times when Telegram is busy or offline
 
 
 class WorkerNotifier:
@@ -61,6 +66,7 @@ class WorkerNotifier:
         self._outbox = queue.Queue()
         self._offset = None
         self._started = False
+        self.last_error = ""
 
     # ------------------------------------------------------------ setup
     @staticmethod
@@ -101,7 +107,8 @@ class WorkerNotifier:
 
     # ------------------------------------------------- called by the host
     def update(self, bin_name, percent):
-        """Feed every LEVEL / FULL reading here. Decides when to send a message."""
+        """Feed every LEVEL / FULL reading here. Decides when to send a message.
+        Returns the kind of message queued ("FULL", "REMINDER", "EMPTIED") or None."""
         now = self.clock()
         with self._lock:
             self.levels[bin_name] = (percent, now)
@@ -111,35 +118,56 @@ class WorkerNotifier:
                     self.state[bin_name] = {"full_since": now, "last_sent": now, "reminders": 0,
                                             "ack_until": 0, "claimed_by": None, "message_id": None}
                     self._queue("FULL", bin_name, percent, self._full_text(bin_name, percent), True)
+                    return "FULL"
                 elif now - st["last_sent"] >= self.remind_seconds and now >= st["ack_until"]:
                     st["last_sent"] = now
                     st["reminders"] += 1
                     minutes = int((now - st["full_since"]) // 60)
                     self._queue("REMINDER", bin_name, percent,
                                 self._reminder_text(bin_name, percent, minutes), True)
+                    return "REMINDER"
             elif st is not None and percent <= EMPTIED_PERCENT:
                 del self.state[bin_name]
                 who = f" by {st['claimed_by']}" if st["claimed_by"] else ""
                 self._queue("EMPTIED", bin_name, percent,
                             f"✅ 3Rhythm: the {bin_name.upper()} bin was emptied{who} "
                             f"(now {percent}%). Thank you!", False, st["claimed_by"] or "")
+                return "EMPTIED"
+        return None
 
     # ------------------------------------------------------ message text
     def _where(self):
         return f"\nLocation: {self.location}" if self.location else ""
 
-    def _full_text(self, bin_name, percent):
+    def _stamp(self):
+        return datetime.fromtimestamp(self.clock(), MYT).strftime("%d %b %Y, %H:%M:%S MYT")
+
+    @staticmethod
+    def _action(bin_name):
         if bin_name == "reject":
-            return (f"🔴 3Rhythm: the REJECT bin is {percent}% full.\n"
-                    "Please empty it and check the items by hand: the sorter was not sure "
-                    f"what they were.{self._where()}")
-        return (f"🔴 3Rhythm: the {bin_name.upper()} bin is {percent}% full.\n"
-                f"Please empty it.{self._where()}")
+            return ("Arrange bin emptying and check the items by hand: the sorter was not "
+                    "sure what they were.")
+        return "Arrange bin emptying."
+
+    def _full_text(self, bin_name, percent):
+        return (f"🚨 3RHYTHM — BIN FULLNESS ALERT\n\n"
+                f"Bin: {bin_name.title()}\n"
+                f"Current Fullness: {percent}%\n"
+                f"Status: HIGH PRIORITY{self._where()}\n\n"
+                f"This bin has reached its fullness threshold ({FULL_PERCENT}%) and "
+                f"requires attention.\n\n"
+                f"Recommended Action: {self._action(bin_name)}\n\n"
+                f"Time: {self._stamp()}")
 
     def _reminder_text(self, bin_name, percent, minutes):
-        since = f" after {minutes} min" if minutes >= 1 else ""
-        return (f"⏰ Reminder: the {bin_name.upper()} bin is still full ({percent}%)"
-                f"{since}. Please empty it.{self._where()}")
+        since = f" for {minutes} min" if minutes >= 1 else ""
+        return (f"⏰ 3RHYTHM — REMINDER: BIN STILL FULL\n\n"
+                f"Bin: {bin_name.title()}\n"
+                f"Current Fullness: {percent}%\n"
+                f"Status: HIGH PRIORITY{self._where()}\n\n"
+                f"This bin has been full{since} and still needs attention.\n\n"
+                f"Recommended Action: {self._action(bin_name)}\n\n"
+                f"Time: {self._stamp()}")
 
     def status_text(self):
         now = self.clock()
@@ -170,7 +198,12 @@ class WorkerNotifier:
 
     def _sender_loop(self):
         while True:
-            self._deliver(*self._outbox.get())
+            item = self._outbox.get()
+            try:
+                self._deliver(*item)
+            except Exception as exc:               # never let one bad message stop all alerts
+                print(f"[Telegram] Could not deliver a {item[0]} message for the {item[1]} bin "
+                      f"({type(exc).__name__}: {exc})")
 
     def _deliver(self, kind, bin_name, percent, text, button=False, by=""):
         buttons = None
@@ -214,24 +247,67 @@ class WorkerNotifier:
                 csv.writer(f).writerows(rows)
 
     def _api(self, method, params, timeout=15):
-        """Call the Telegram Bot API. Returns the decoded JSON or None. The URL holds the
-        token, so it is never printed."""
+        """Call the Telegram Bot API. Returns the decoded JSON, or None when Telegram could
+        not be reached. A refusal from Telegram comes back as {"ok": false, ...} with its
+        reason. The URL holds the token, so it is never printed."""
         url = f"{self.api_base}/bot{self.token}/{method}"
         data = urllib.parse.urlencode(params).encode("utf-8")
         try:
             with urllib.request.urlopen(url, data=data, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
-        except Exception:
+        except urllib.error.HTTPError as exc:          # Telegram answered with an error
+            try:
+                reply = json.loads(exc.read().decode("utf-8"))
+            except (ValueError, OSError):
+                reply = {}
+            if not isinstance(reply, dict):
+                reply = {}
+            reply.setdefault("ok", False)
+            reply.setdefault("error_code", exc.code)
+            reply.setdefault("description", exc.reason or "")
+            return reply
+        except Exception as exc:                       # no internet, DNS, timeout...
+            reason = getattr(exc, "reason", None) or exc
+            self.last_error = f"{method}: could not reach Telegram ({type(exc).__name__}: {reason})"
             return None
+
+    @staticmethod
+    def _explain(reply):
+        code = reply.get("error_code")
+        why = reply.get("description") or "no reason given"
+        hint = {401: " (the bot token is wrong or was revoked)",
+                400: " (check ECHOBIN_TELEGRAM_CHAT_ID and that the bot is in the group)",
+                403: " (the bot was removed from the group or blocked)",
+                409: " (another program is already polling this bot; run only one)",
+                429: " (too many messages; Telegram asked us to slow down)"}.get(code, "")
+        return f"HTTP {code}: {why}{hint}"
 
     def _send(self, text, chat_id=None, buttons=None):
         params = {"chat_id": chat_id or self.chat_id, "text": text}
         if buttons:
             params["reply_markup"] = json.dumps(buttons)
-        reply = self._api("sendMessage", params)
-        if not (reply and reply.get("ok")):
-            print("Could not send the Telegram message. Check the internet, the bot token "
-                  "and that the bot is in the group.")
+        reply = None
+        for attempt in range(1, SEND_ATTEMPTS + 1):
+            reply = self._api("sendMessage", params)
+            if reply and reply.get("ok"):
+                return reply
+            if reply is None:
+                problem, wait = self.last_error, 2 * attempt
+            else:
+                problem = "sendMessage refused: " + self._explain(reply)
+                retry_after = (reply.get("parameters") or {}).get("retry_after")
+                if reply.get("error_code") == 429 and retry_after:
+                    wait = min(float(retry_after), 60)
+                elif (reply.get("error_code") or 0) >= 500:
+                    wait = 2 * attempt
+                else:
+                    wait = None                      # a wrong token or chat id will not fix itself
+            print(f"[Telegram] {problem} (attempt {attempt}/{SEND_ATTEMPTS})")
+            if wait is None or attempt == SEND_ATTEMPTS:
+                break
+            time.sleep(wait)
+        print("[Telegram] Message NOT delivered. Check the internet, the bot token and that "
+              "the bot is in the group.")
         return reply
 
     def send_text(self, text, chat_id=None):
@@ -302,7 +378,13 @@ class WorkerNotifier:
             params["offset"] = self._offset
         reply = self._api("getUpdates", params, timeout=wait + 10)
         if not reply or not reply.get("ok"):
+            problem = self.last_error if reply is None else "getUpdates refused: " + self._explain(reply)
+            if problem != getattr(self, "_listen_problem", None):    # say it once, not every 5 s
+                print(f"[Telegram] {problem}. /status and the 'I'm on it' button are paused "
+                      "until this is fixed; alerts are still sent.")
+                self._listen_problem = problem
             return False
+        self._listen_problem = None
         for upd in reply.get("result", []):
             self._offset = upd["update_id"] + 1
             self.handle_update(upd)
@@ -310,7 +392,12 @@ class WorkerNotifier:
 
     def _listen_loop(self):
         while True:
-            if not self.poll_once():
+            try:
+                ok = self.poll_once()
+            except Exception as exc:               # a strange update must not stop /status
+                print(f"[Telegram] Could not handle a Telegram update ({type(exc).__name__}: {exc})")
+                ok = False
+            if not ok:
                 time.sleep(5)
 
 

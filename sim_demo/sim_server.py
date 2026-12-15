@@ -18,6 +18,9 @@ Run from the 3Rhythm folder:
   python sim_demo/sim_server.py --scripted    # no AI, label = sample folder
   python sim_demo/sim_server.py --fresh       # start with empty demo data
   python sim_demo/sim_server.py --telegram    # also send real Telegram alerts
+                                              # (also on when ECHOBIN_TELEGRAM_BOT_TOKEN and
+                                              # ECHOBIN_TELEGRAM_CHAT_ID are both set, so the
+                                              # online simulator can send them; see telegram_wanted)
   python sim_demo/sim_server.py --wokwi       # also send each result to the Wokwi sketch
                                               # (simulation/wokwi_echobin_mqtt) over public MQTT
   python sim_demo/sim_server.py --public      # ONLINE mode, for hosting at a public URL
@@ -26,8 +29,9 @@ Run from the 3Rhythm folder:
 --public (or ECHOBIN_PUBLIC=1) listens on all network interfaces (0.0.0.0) and the
 PORT the host gives, opens no browser, does not keep visitors' microphone recordings,
 and turns the "Teach the model" panel off (a visitor would change the model for
-everybody) unless ECHOBIN_ALLOW_TEACH=1. Telegram and Wokwi stay off unless their
-flags are passed. Everything a drop does is the same as on the laptop.
+everybody) unless ECHOBIN_ALLOW_TEACH=1. Wokwi stays off unless --wokwi is passed.
+Telegram is on when its two settings are set on the host (or --telegram is passed).
+Everything a drop does is the same as on the laptop.
 
 "Teach the model" (page panel 6): record labelled live-mic drops into
 sim_demo/training_live/<material>/, press Retrain, and a NEW model is saved in
@@ -273,6 +277,19 @@ def safe_sample(name):
 TELEGRAM_LOG = DATA_DIR / "telegram_alerts.csv"   # written by the bot, read by the dashboard
 
 
+def telegram_wanted(flag):
+    """Telegram alerts are on with --telegram, with ECHOBIN_TELEGRAM=1, or simply when the bot
+    token AND chat id are both set (that is how the hosted simulator turns them on: the host
+    keeps those two values as secret settings). ECHOBIN_TELEGRAM=0 turns them off."""
+    choice = os.environ.get("ECHOBIN_TELEGRAM", "").strip().lower()
+    if choice in ("0", "false", "no", "off"):
+        return False
+    if flag or choice in ("1", "true", "yes", "on"):
+        return True
+    return bool(os.environ.get("ECHOBIN_TELEGRAM_BOT_TOKEN", "").strip()
+                and os.environ.get("ECHOBIN_TELEGRAM_CHAT_ID", "").strip())
+
+
 def telegram_start():
     """--telegram: run the same worker bot as `echobin_host.py live` (FULL, REMINDER and
     EMPTIED messages, the "I'm on it" button and /status), fed with the simulated levels.
@@ -293,20 +310,25 @@ def telegram_start():
         notifier.start()
         return notifier
     except Exception as exc:
-        print("Telegram bot could not start:", type(exc).__name__)
+        print(f"Telegram bot could not start ({type(exc).__name__}: {exc}). "
+              "echobin_telegram.py must sit in the folder above sim_demo/.")
         return None
 
 
 def telegram_update(bin_name, pct):
-    """Every simulated level reading goes to the bot; it decides what to send."""
+    """Every simulated level reading goes to the bot; it decides what to send (one FULL
+    alert per filling, reminders while full, EMPTIED once it is emptied). Returns the kind
+    of message it queued, or None."""
     notifier = state.get("notifier")
     if notifier is not None:
-        notifier.update(bin_name, pct)
+        return notifier.update(bin_name, pct)
+    return None
 
 
 def telegram(bin_name, pct):
     if state.get("notifier") is None:
-        print(f"[SIM] Telegram alert would be sent: {bin_name} {pct}% (start with --telegram to send)")
+        print(f"[SIM] Telegram is OFF, so no message was sent for {bin_name} {pct}%. Set "
+              "ECHOBIN_TELEGRAM_BOT_TOKEN and ECHOBIN_TELEGRAM_CHAT_ID (or pass --telegram).")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -500,15 +522,22 @@ class Handler(BaseHTTPRequestHandler):
                         state["last_pct"][b] = pct
                         if not write_level_to_db(stamp, b, pct, mm):
                             append_row(LEV_CSV, hdr, [stamp, "LEVEL", b, pct, mm])
-                    telegram_update(b, pct)
+                    # The same check as a real reading: the bot sees every level.
+                    sent = telegram_update(b, pct)
+                    if sent:
+                        print(f"[SIM] Telegram {sent} message queued: {b} bin {pct}%")
                     if pct >= FULL_ALERT_PERCENT and state["alert_armed"][b]:
+                        # firmware-style FULL record for the dashboard (re-armed at 75%)
                         state["alert_armed"][b] = False
                         append_row(LEV_CSV, hdr, [stamp, "FULL", b, pct, mm])
-                        alerts.append({"bin": b, "percent": pct})
                         print(f"[SIM] FULL ALERT: {b} bin {pct}% (simulated level)")
-                        telegram(b, pct)
+                        if state.get("notifier") is None:
+                            alerts.append({"bin": b, "percent": pct})
+                            telegram(b, pct)
                     elif pct <= FULL_ALERT_RESET_PERCENT:
                         state["alert_armed"][b] = True
+                    if sent == "FULL":                   # page toast = a real Telegram alert
+                        alerts.append({"bin": b, "percent": pct})
             return self._json({"alerts": alerts})
 
         self.send_error(404)
@@ -555,10 +584,11 @@ def main():
             if picked:
                 model = picked
     state["classifier"], state["reason"] = load_classifier(model, args.scripted)
-    state["telegram"] = args.telegram
-    state["notifier"] = telegram_start() if args.telegram else None
-    if args.telegram and state["notifier"] is None:
-        state["telegram"] = False
+    want_telegram = telegram_wanted(args.telegram)
+    state["notifier"] = telegram_start() if want_telegram else None
+    state["telegram"] = state["notifier"] is not None
+    print("Telegram alerts: " + ("ON (FULL at %d%%, re-armed after emptying)" % FULL_ALERT_PERCENT
+                                 if state["telegram"] else "OFF"))
     state["wokwi"], state["topic"], state["mqtt_host"] = args.wokwi, args.topic, args.mqtt_host
     if args.wokwi:
         print(f"Wokwi bridge ON: results go to {args.mqtt_host}:{MQTT_PORT} topic {args.topic}")

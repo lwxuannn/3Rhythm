@@ -54,7 +54,7 @@ How the link works: the simulator (`sim_demo/sim_server.py`) has a read-only end
 
 - **Times** are Malaysia time (UTC+8) everywhere: drop times, "x min ago", charts, periods and alerts. "Last update" under the page title is the simulator's own clock at its last successful answer, so it stops when the simulator cannot be reached.
 - **No made-up data.** If the simulator is asleep the page says "Waking up the simulator", keeps the last data it received and tries again on every refresh. The free online simulator sleeps after 15 minutes without visitors; opening https://echobin.onrender.com wakes it up in about a minute. When it restarts, its data starts empty and the dashboard starts over too (reviews saved on the website are lost then).
-- **Alerts page.** FULL when a bin slider passes 80%, EMPTIED when it goes back to 75% or lower. These rows say "Simulator alert (no Telegram message sent)". If the simulator runs with `--telegram`, the page shows the bot's real message log instead (Sent / Failed).
+- **Alerts page.** FULL when a bin slider passes 80%, EMPTIED when it goes back to 75% or lower. These rows say "Simulator alert (no Telegram message sent)". If the simulator has Telegram on (its bot token and chat id are set, or it runs with `--telegram`), the page shows the bot's real message log instead (Sent / Failed).
 
 Use it with the simulator on your own laptop:
 
