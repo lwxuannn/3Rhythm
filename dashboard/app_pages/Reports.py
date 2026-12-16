@@ -111,4 +111,5 @@ def _excel_available():
 
 
 shell.show("Reports", "Summaries and exports for any date range, from stored data only", body,
-           period=False, live=False)
+           period=False, live=False,
+           paused_note="Reports use the dates you choose and are built when you change them")
