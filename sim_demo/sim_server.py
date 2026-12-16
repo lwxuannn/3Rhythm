@@ -298,6 +298,47 @@ def dashboard_export(query):
     return out
 
 
+LIVE_ALERTS, LIVE_ROWS = 8, 6      # newest rows per list in /api/live (kept small: polled every 3 s)
+
+
+def _dicts(sql, params=()):
+    with store().tx() as conn:          # one short read under the store's lock
+        cur = conn.execute(sql, params)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def live_snapshot():
+    """GET /api/live: what the simulator page shows as LIVE, read from the shared database.
+    READ-ONLY and cheap (a few small queries), so the page can ask every 3 s. Whatever changed
+    it - a slider on another page, a worker's "I'm on it" in Telegram, the dashboard's alert
+    buttons, an emptied bin - shows up here. Nothing is decided or sent from here."""
+    levels = {r["bin"]: {"percent": r["percent"], "ts": r["ts"], "epoch": r["epoch"]}
+              for r in _dicts("SELECT bin, percent, ts, epoch FROM bin_state")}
+    alerts = _dicts(
+        "SELECT id, bin, status, severity, opened_ts, last_percent, peak_percent, "
+        "acknowledged_ts, acknowledged_by, started_ts, worker, resolved_ts, resolved_by, "
+        "reminders FROM alerts ORDER BY (status = 'resolved'), id DESC LIMIT ?", (LIVE_ALERTS,))
+    notes = _dicts("SELECT id, ts, alert_id, kind, bin, percent, by_user, status, body "
+                   "FROM notifications WHERE kind != 'REPORT' ORDER BY id DESC LIMIT ?", (LIVE_ROWS,))
+    emptied = _dicts("SELECT id, bin, completed_ts, worker, percent_before, percent_after, method "
+                     "FROM collections ORDER BY id DESC LIMIT ?", (LIVE_ROWS,))
+    drops = _dicts("SELECT id, uid, ts, predicted, confidence, sent_to_bin, sort_status, source "
+                   "FROM detections ORDER BY id DESC LIMIT ?", (LIVE_ROWS,))
+    counts = _dicts("SELECT COUNT(*) AS drops, COALESCE(SUM(sent_to_bin = 'reject'), 0) AS rejects, "
+                    "(SELECT COUNT(*) FROM alerts) AS alerts, "
+                    "(SELECT COUNT(*) FROM alerts WHERE status != 'resolved') AS open_alerts "
+                    "FROM detections")[0]
+    now = time.time()
+    return {"ok": True, "simulated": True, "server_time": time.strftime(TS),
+            "server_epoch": round(now, 3), "session": session_id(),
+            "telegram": state["telegram"], "full_alert": FULL_ALERT_PERCENT,
+            "emptied_percent": settings.emptied_percent,
+            "levels": levels, "alerts": alerts, "notifications": notes,
+            "collections": emptied, "detections": drops, "counts": counts,
+            "health": health.overview(store_heartbeats(), now=now, mode="simulator")}
+
+
 def store_heartbeats():
     cols = ["component", "state", "detail", "error", "last_seen_epoch", "last_ok_epoch",
             "last_error_epoch", "updated_ts"]
@@ -411,6 +452,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")     # always the latest data
         self.end_headers()
         self.wfile.write(body)
 
@@ -452,6 +494,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/train_counts":
             return self._json({"counts": sim_trainer.counts(), "min": sim_trainer.MIN_PER_CLASS,
                                "good": sim_trainer.GOOD_PER_CLASS})
+        if path == "/api/live":                   # read-only, polled by the page every 3 s
+            try:
+                return self._json(live_snapshot())
+            except Exception as exc:              # never crash the page's poll
+                return self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 503)
         if path == "/api/dashboard_export":       # read-only, for the website dashboard
             return self._json(dashboard_export(self.path.partition("?")[2]))
         if path == "/api/models":

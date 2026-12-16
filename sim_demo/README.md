@@ -125,6 +125,24 @@ Tick **Live mode** in the sidebar. Every drop and every slider change appears th
 
 The website dashboard (`dashboard/cloud_app.py`) reads the same data over HTTP instead, from the read-only endpoint `GET /api/dashboard_export` (simulated drops, bin levels and FULL alerts only; no recordings). See "Website version" in `dashboard/README.md`.
 
+## Live updates on the simulator page
+
+The page reads `GET /api/live` (read-only) every 3 seconds while its tab is visible. So without
+reloading it shows:
+
+- bin levels changed somewhere else (another simulator tab, a script posting to `/api/levels`);
+  a slider you are holding, or just moved, is never overwritten
+- every alert with its status: new, acknowledged, **emptying in progress by the worker who pressed
+  "I'm on it" in Telegram**, emptied (sensor) or marked emptied on the dashboard
+- a "Live activity" list: worker responses, Telegram delivery results, emptied bins, recent drops
+- `LIVE – Connected · Last updated 10:35:42 AM` in the header, or `Not live` when the server stops
+  answering (with the time of the last successful update)
+
+The page now sends a bin level only when it changes on the page (or when a fresh server has no
+level for that bin yet). Before, it re-sent all five sliders every 5 seconds, which undid level
+changes made anywhere else. The server still repeats every known level once a minute, like the
+firmware, so Telegram reminders keep working.
+
 ## What the page does for one drop
 
 It follows the firmware state machine in `esp32_echobin.ino`:

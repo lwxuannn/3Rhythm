@@ -60,8 +60,22 @@
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
   .stats div { background: #0b0f14; border-radius: 6px; padding: 8px 4px; }
   .stats b { display: block; font-size: 22px; }
-  #alerts { max-height: 120px; overflow-y: auto; font-size: 12px; }
-  #alerts div { border-left: 3px solid var(--reject); padding: 3px 8px; margin: 4px 0; background: #2a1a1a; }
+  #alerts { max-height: 220px; overflow-y: auto; font-size: 12px; }
+  #alerts .al { border-left: 3px solid var(--reject); padding: 4px 8px; margin: 4px 0; background: #2a1a1a; border-radius: 0 4px 4px 0; }
+  #alerts .al.acknowledged, #alerts .al.in_progress { border-color: var(--plastic); background: #2a2414; }
+  #alerts .al.resolved { border-color: var(--ok); background: #14241a; opacity: .8; }
+  #alerts .al b.st { float: right; font-size: 11px; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+          font-variant-numeric: tabular-nums; }
+  .live i { width: 9px; height: 9px; border-radius: 50%; background: #6e7681; display: inline-block; }
+  .live.ok i { background: var(--ok); box-shadow: 0 0 0 3px #3fb95033; }
+  .live.ok #liveText { color: var(--ok); font-weight: 700; }
+  .live.fail i { background: var(--reject); }
+  .live.fail #liveText { color: #ff8a80; font-weight: 700; }
+  #activity { font-size: 12px; max-height: 190px; overflow-y: auto; }
+  #activity div { padding: 3px 0; border-bottom: 1px solid var(--line); }
+  #activity div:last-child { border-bottom: 0; }
+  #activity .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
   #toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-120px);
            background: #2b1414; border: 2px solid var(--reject); padding: 10px 18px; border-radius: 10px;
            font-weight: 600; transition: transform .35s; z-index: 10; box-shadow: 0 6px 30px #000a; }
@@ -83,6 +97,7 @@
 <body>
 <header>
   <h1>3Rhythm Simulator</h1><span class="tag">Listen to your waste – sorting flow demo</span>
+  <span id="liveBadge" class="live" title="Bin levels, alerts and worker responses are read from the simulator's database every 3 s"><i></i><span id="liveText">Connecting…</span><span id="liveWhen"></span></span>
   <span class="simbanner">SIMULATION · recorded audio · animated mechanism · simulated sensors</span>
 </header>
 
@@ -137,6 +152,7 @@
     <div class="panel">
       <h2>Alerts <span class="badge b-sim">SIMULATED</span></h2>
       <div id="alerts"><span id="noAlerts" class="small">No alerts yet.</span></div>
+      <div class="small" style="margin-top:6px">Status updates by itself: “I'm on it” in Telegram, the dashboard's buttons and emptied bins appear within a few seconds.</div>
     </div>
   </div>
 
@@ -211,6 +227,10 @@
       </div>
       <div class="small" style="margin-top:8px" id="dataNote">Also written to <code>sim_demo/SIMULATED_DATA/</code><span id="dashNote"> for the
         <a id="dashLink" href="http://localhost:8501" target="_blank">admin dashboard</a></span>.</div>
+    </div>
+    <div class="panel">
+      <h2>Live activity <span class="badge b-sim">SIMULATED DATA</span></h2>
+      <div id="activity"><span class="small">Waiting for the first update…</span></div>
     </div>
   </div>
 
@@ -329,6 +349,10 @@ function buildLevelControls() {
         <span id="pc-${b}">${levels[b]}%</span>
         <button class="empty" title="Empty this bin (sets it to 0%)" id="em-${b}">Empty</button></div>`);
     $("rg-" + b).addEventListener("input", e => setLevel(b, +e.target.value));
+    // while a slider is held, live updates leave that bin alone (never overwrite the user)
+    $("rg-" + b).addEventListener("pointerdown", () => { dragging = b; });
+    for (const ev of ["pointerup", "pointercancel", "change"])
+      $("rg-" + b).addEventListener(ev, () => { if (dragging === b) dragging = null; localEdit[b] = Date.now(); });
     $("em-" + b).addEventListener("click", () => emptyBin(b));
   }
 }
@@ -339,36 +363,187 @@ function emptyBin(b) {
   log(`${b.toUpperCase()} bin emptied (${was}% -> 0%)` + (was >= FULL ? " - full alert cleared, re-armed" : ""), "#7ee787");
 }
 let levelTimer = null;
-function setLevel(b, v, fromSort) {
+const pendingBins = new Set();   // changed here, not sent yet
+const localEdit = {};            // bin -> when it was last changed on THIS page (ms)
+let dragging = null;             // bin whose slider is being held
+function showLevel(b, v) {       // draw only (also used for changes made elsewhere)
   levels[b] = Math.max(0, Math.min(100, v));
   $("rg-" + b).value = levels[b];
   $("pc-" + b).textContent = Math.round(levels[b]) + "%";
   $("lv-" + b).classList.toggle("full", levels[b] >= FULL);
   drawBins();
-  clearTimeout(levelTimer);
-  levelTimer = setTimeout(sendLevels, fromSort ? 0 : 400);
 }
-async function sendLevels() {
+function setLevel(b, v, fromSort) {
+  showLevel(b, v);
+  localEdit[b] = Date.now(); pendingBins.add(b);
+  clearTimeout(levelTimer);
+  levelTimer = setTimeout(() => { const bins = [...pendingBins]; pendingBins.clear(); sendLevels(bins); },
+                          fromSort ? 0 : 400);
+}
+async function sendLevels(bins) {
+  // Only the bins changed on this page (or missing on the server), so a change made
+  // elsewhere (another page, Telegram, the dashboard) is never overwritten by an old value.
+  const body = Object.fromEntries((bins || BINS).map(b => [b, levels[b]]));
+  if (!Object.keys(body).length) return;
   try {
     const r = await fetch("/api/levels", { method: "POST", headers: { "Content-Type": "application/json" },
-                                           body: JSON.stringify({ levels }) });
+                                           body: JSON.stringify({ levels: body }) });
     const j = await r.json();
     for (const a of j.alerts || []) showAlert(a.bin, a.percent);
-  } catch (e) { /* server stopped */ }
+  } catch (e) { /* server stopped: the live indicator says so */ }
   for (const b of BINS) if (levels[b] <= REARM) armed[b] = true;
 }
+const localToast = {};           // bin -> when this page last showed a FULL toast
 function showAlert(bin, pct) {
+  localToast[bin] = Date.now();
   stats.alerts++; updateStats();
-  const t = new Date().toLocaleTimeString();
-  $("noAlerts") && $("noAlerts").remove();
-  $("alerts").insertAdjacentHTML("afterbegin", `<div><b>${t}</b> – ${bin.toUpperCase()} bin ${pct}% full (simulated level)</div>`);
-  $("toast").textContent = status.telegram
+  toast(status.telegram
     ? `📱 Telegram alert sent to the workers' group: 3Rhythm ${bin} bin is ${pct}% full`
-    : `📱 Telegram alert (simulated, Telegram is off): 3Rhythm ${bin} bin is ${pct}% full`;
-  $("toast").classList.add("show");
-  setTimeout(() => $("toast").classList.remove("show"), 4000);
+    : `📱 Telegram alert (simulated, Telegram is off): 3Rhythm ${bin} bin is ${pct}% full`);
   log(`FULL ALERT: ${bin} is at least ${FULL}% full (simulated)`, "#ff8a80");
+  pollSoon();
 }
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => $("toast").classList.remove("show"), 4000);
+}
+// ---------------------------------------------------------------- live updates
+// Polls GET /api/live (read-only) every 3 s while this tab is visible, so changes made by
+// other components appear by themselves: a worker pressing "I'm on it" in Telegram, the
+// dashboard's alert buttons, an emptied bin, another page moving a slider. Nothing here
+// sends alerts or messages; the server decides those when it receives a reading.
+const LIVE_MS = 3000, STALE_MS = 12000, LIVE_TIMEOUT_MS = 8000;
+const live = { lastOk: null, timer: null, busy: false, first: true, error: "", alerts: {}, session: null };
+const STATUS_TEXT = { new: "New – nobody has responded", acknowledged: "Acknowledged",
+                      in_progress: "Emptying in progress", resolved: "Emptied / resolved" };
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clock = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+const hhmm = ts => ts ? String(ts).slice(11, 19) : "";
+
+function pollSoon() { clearTimeout(live.timer); live.timer = setTimeout(pollLive, 600); }
+
+async function pollLive() {
+  clearTimeout(live.timer);
+  if (document.hidden) { showLive(); return; }          // resumes when the tab is visible again
+  if (live.busy) { live.timer = setTimeout(pollLive, LIVE_MS); return; }
+  live.busy = true;
+  const ctl = new AbortController(), abort = setTimeout(() => ctl.abort(), LIVE_TIMEOUT_MS);
+  try {
+    const r = await fetch("/api/live", { cache: "no-store", signal: ctl.signal });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    applyLive(j);
+    live.lastOk = Date.now(); live.error = "";        // the time of a SUCCESSFUL read
+  } catch (e) {
+    live.error = e.name === "AbortError" ? "the server did not answer in time" : (e.message || "server not reachable");
+  } finally {
+    clearTimeout(abort); live.busy = false;
+  }
+  showLive();
+  live.timer = setTimeout(pollLive, LIVE_MS);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollLive(); else showLive(); });
+setInterval(showLive, 1000);                             // keeps "x s ago" and the stale check honest
+
+function showLive() {
+  const badge = $("liveBadge"), age = live.lastOk ? Date.now() - live.lastOk : null;
+  let cls = "", text, when = "";
+  if (document.hidden) { text = "Paused (tab hidden)"; }
+  else if (live.lastOk && !live.error && age < STALE_MS) { cls = "ok"; text = "LIVE – Connected"; }
+  else if (live.lastOk) { cls = "fail"; text = "Not live – data may be out of date"; }
+  else if (live.error) { cls = "fail"; text = "Not live – server not reachable"; }
+  else { text = "Connecting…"; }
+  if (live.lastOk) when = ` · Last updated ${clock(live.lastOk)}` + (cls === "ok" ? " · every 3 s" : ` (${Math.round(age / 1000)} s ago)`);
+  badge.className = "live " + cls;
+  $("liveText").textContent = text;
+  $("liveWhen").textContent = when;
+  badge.title = live.error ? `Last problem: ${live.error}. Retrying every 3 s.`
+                           : "Bin levels, alerts and worker responses are read from the simulator's database every 3 s.";
+}
+
+function applyLive(j) {
+  if (live.session !== j.session) {                      // a fresh server: forget what we knew
+    live.session = j.session; live.alerts = {}; live.first = true;
+  }
+  // 1. Bin levels. A bin being changed on this page is left alone until it has been sent.
+  const now = Date.now(), missing = [];
+  for (const b of BINS) {
+    const srv = (j.levels || {})[b];
+    if (!srv) { missing.push(b); continue; }
+    if (dragging === b || pendingBins.has(b) || now - (localEdit[b] || 0) < 2500) continue;
+    if (Math.round(levels[b]) !== srv.percent) {
+      if (!live.first) log(`${b.toUpperCase()} level changed elsewhere: ${Math.round(levels[b])}% -> ${srv.percent}% (from the database)`, "#79c0ff");
+      showLevel(b, srv.percent);
+      if (srv.percent <= REARM) armed[b] = true;
+    }
+  }
+  if (missing.length && !busy) sendLevels(missing);    // fresh server: give it this page's levels
+
+  // 2. Alerts, with toasts for changes made elsewhere (not on the first read).
+  const seen = {};
+  for (const a of j.alerts || []) {
+    seen[a.id] = a;
+    const before = live.alerts[a.id];
+    if (live.first) continue;
+    if (!before && a.status !== "resolved" && now - (localToast[a.bin] || 0) > 6000)
+      toast(`📱 FULL alert: ${a.bin} bin is ${a.last_percent}% full`);
+    else if (before && before.status !== a.status) {
+      const who = a.worker || a.acknowledged_by || a.resolved_by || "";
+      const msg = a.status === "in_progress" ? `👷 ${who} is emptying the ${a.bin} bin`
+                : a.status === "acknowledged" ? `👀 ${who} acknowledged the ${a.bin} bin alert`
+                : a.resolved_by === "sensor" ? `✅ ${a.bin} bin emptied (sensor reading)`
+                : `✅ ${a.bin} bin marked emptied by ${who}`;
+      toast(msg);
+      log(`Alert #${a.id} (${a.bin}): ${STATUS_TEXT[a.status]}${who ? " – " + who : ""} (from the database)`, "#7ee787");
+    }
+  }
+  live.alerts = seen; live.first = false;
+  drawAlerts(j.alerts || [], j.notifications || []);
+  drawActivity(j);
+}
+
+function drawAlerts(list, notes) {
+  if (!list.length) { $("alerts").innerHTML = `<span id="noAlerts" class="small">No alerts yet.</span>`; return; }
+  const via = {};
+  for (const n of notes) if (n.kind === "ACK" && n.alert_id != null && !(n.alert_id in via)) via[n.alert_id] = n.body;
+  $("alerts").innerHTML = list.map(a => {
+    let who = "Nobody has responded yet";
+    if (a.status === "in_progress") who = `${esc(a.worker)} is emptying it` + (via[a.id] === "telegram" ? " (pressed “I'm on it” in Telegram)" : via[a.id] ? ` (${esc(via[a.id])})` : "") + ` · since ${hhmm(a.started_ts)}`;
+    else if (a.status === "acknowledged") who = `Acknowledged by ${esc(a.acknowledged_by)} at ${hhmm(a.acknowledged_ts)}`;
+    else if (a.status === "resolved") who = a.resolved_by === "sensor" ? `Emptied: sensor read ${a.last_percent}% at ${hhmm(a.resolved_ts)}`
+                                                                     : `Marked emptied by ${esc(a.resolved_by)} at ${hhmm(a.resolved_ts)}`;
+    const pct = a.status === "resolved" ? `peak ${a.peak_percent}%` : `${a.last_percent}%`;
+    return `<div class="al ${esc(a.status)}"><b class="st">${esc(STATUS_TEXT[a.status] || a.status)}</b>` +
+           `<b>${esc(a.bin.toUpperCase())}</b> bin ${pct} · alert #${a.id} · ${hhmm(a.opened_ts)}` +
+           (a.severity === "CRITICAL" ? " · <b style='color:#ff8a80'>CRITICAL</b>" : "") +
+           (a.reminders ? ` · ${a.reminders} reminder${a.reminders > 1 ? "s" : ""}` : "") +
+           `<br><span class="small">${who}</span></div>`;
+  }).join("");
+}
+
+const KIND_TEXT = { FULL: "Full alert", REMINDER: "Reminder", ACK: "Worker response", EMPTIED: "Emptied (sensor)", RESOLVED: "Marked emptied" };
+const DELIVERY_TEXT = { sent: "sent to Telegram", failed: "Telegram failed", pending: "waiting to be sent",
+                        not_configured: "not sent: Telegram off", expired: "not sent: too late" };
+function drawActivity(j) {
+  const rows = [];
+  for (const n of j.notifications || [])
+    rows.push([n.ts, `${KIND_TEXT[n.kind] || esc(n.kind)}: ${esc((n.bin || "").toUpperCase())} ${n.percent ?? ""}%` +
+                     (n.by_user ? ` – ${esc(n.by_user)}` : "") + ` <span class="small">(${esc(DELIVERY_TEXT[n.status] || n.status)})</span>`]);
+  for (const c of j.collections || [])
+    rows.push([c.completed_ts, `Bin emptied: ${esc(c.bin.toUpperCase())} ${c.percent_before ?? "?"}% → ${c.percent_after ?? "?"}%` +
+                               (c.worker ? ` by ${esc(c.worker)}` : "") + ` <span class="small">(${c.method === "sensor" ? "sensor" : "marked by hand"})</span>`]);
+  for (const d of j.detections || [])
+    rows.push([d.ts, `Drop: ${esc(d.predicted)} ${Math.round(d.confidence * 100)}% → ${esc(d.sent_to_bin.toUpperCase())} bin`]);
+  rows.sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  const c = j.counts || {};
+  $("activity").innerHTML = `<div class="small">All simulated data: ${c.drops ?? 0} drops, ${c.rejects ?? 0} rejected, ` +
+    `${c.open_alerts ?? 0} open alert${c.open_alerts === 1 ? "" : "s"} of ${c.alerts ?? 0}</div>` +
+    (rows.length ? rows.slice(0, 10).map(r => `<div><span class="t">${hhmm(r[0])}</span>${r[1]}</div>`).join("")
+                 : `<div class="small">Nothing has happened yet.</div>`);
+}
+
 function updateStats() {
   $("stDrops").textContent = stats.drops;
   $("stReject").textContent = stats.drops ? Math.round(100 * stats.rejects / stats.drops) + " %" : "0 %";
@@ -591,8 +766,11 @@ async function init() {
   }
   if (ai && status.teach !== false) { loadCounts(); loadModels(); }
   else $("teachPanel").style.display = "none";
-  sendLevels();
-  setInterval(sendLevels, 5000);   // like the firmware's LEVEL report every 5 s
+  // Live: read bin levels, alerts and worker responses from the database every 3 s. Levels
+  // that are not on the server yet (fresh server) are sent from this page once; after that a
+  // level is only sent when it is changed HERE. The server repeats every known level once a
+  // minute, like the firmware, so reminders still work.
+  pollLive();
 }
 
 $("drop").addEventListener("click", () => $("sample").value && dropItem($("sample").value));

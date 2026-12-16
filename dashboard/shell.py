@@ -1,5 +1,12 @@
 """The frame of an admin page: header, period and live controls, and a body that refreshes
-by itself without reloading the rest of the page."""
+by itself without reloading the rest of the page.
+
+Live updates: the page body is a Streamlit fragment with run_every, so only the body runs
+again (every 3 s by default) while the browser tab is connected; the header, menu and controls
+stay as they are. Each run reads the database (cheap when nothing changed, see data.py) and
+nothing else: no alert is decided and no message is sent from here."""
+import sqlite3
+import time
 from datetime import datetime
 
 import streamlit as st
@@ -9,7 +16,8 @@ import theme
 import ui
 
 
-DEFAULTS = {"dashboard_period": "24 hours", "live_mode": True, "refresh_every": 5}
+LIVE_SECONDS = 3            # how often the live parts of a page read the latest data
+DEFAULTS = {"dashboard_period": "24 hours", "live_mode": True, "refresh_every": LIVE_SECONDS}
 
 
 def _restore():
@@ -42,34 +50,65 @@ def _controls(with_period, with_live):
     return every
 
 
-def _status():
-    """Where the data comes from and when it last arrived."""
+def _clock(epoch):
+    return datetime.fromtimestamp(epoch).strftime("%I:%M:%S %p").lstrip("0")
+
+
+def indicator(every, paused_note=None):
+    """LIVE / not live, when the data was last read SUCCESSFULLY, and how often it updates.
+    The time is the last successful read, not the last attempt, so a page never claims to be
+    live while its reads fail."""
+    live = st.session_state.get("live") or {}
     src = theme.data_source()
-    if not src:
-        items = [("", "Reading files from echobin_host.py"),
-                 ("", f"Checked {datetime.now():%H:%M:%S}")]
+    last_ok = live.get("last_ok")
+    where = "the simulator" if src else "the database"
+    if live.get("ok"):
+        head = ("ok", f"LIVE · Connected to {where}") if every else ("", f"Connected to {where}")
+    elif last_ok:
+        head = ("bad", f"Not live · {where.capitalize()} cannot be reached right now")
     else:
-        updated = (f"Last update {src['sim_time'][11:]}" if src.get("sim_time")
-                   else "No data received yet")
-        items = [("ok", "Connected to the simulator") if src.get("ok") else
-                 ("warn", "Simulator needs an update") if src.get("state") == "not_ready" else
-                 ("warn", "Waiting for the simulator"), ("", updated)]
+        head = ("bad", f"Not live · No data received from {where} yet")
+    items = [head]
+    if last_ok:
+        age = time.time() - last_ok
+        text = f"Last updated {_clock(last_ok)}"
+        if not live.get("ok"):
+            text += f" ({ui.human_age(age)}, may be out of date)"
+        items.append(("", text))
+    if every:
+        items.append(("", f"Updating automatically every {every} s"))
+    else:
+        items.append(("", paused_note or "Live updates off"))
     st.html('<div class="eb-source">' + "".join(
         f"<span>{ui.dot(state) if state else ''}{ui.esc(text)}</span>" for state, text in items)
         + "</div>")
+    if not live.get("ok") and live.get("error") and not (src and not src.get("ok")):
+        # (a simulator that cannot be reached has its own notice: theme.source_notice)
+        st.warning(f"**Showing the last data that could be read.** {live['error']}. "
+                   "The page tries again by itself.", icon=":material/sync_problem:")
 
 
-def show(title, subtitle, body, *, period=True, live=True):
+def _body_safely(body):
+    try:
+        body()
+    except (sqlite3.Error, OSError) as exc:
+        st.warning(f"**This part could not be read right now** ({type(exc).__name__}). It is "
+                   "shown again as soon as the database answers.", icon=":material/sync_problem:")
+
+
+def show(title, subtitle, body, *, period=True, live=True, paused_note=None):
     """Draws the page. `body` runs again on every refresh, on its own. With live=False the
     page stays still (the review page, so nothing moves while somebody is working)."""
     theme.page_header(title, subtitle)
     every = _controls(period, live)
+    if not live:
+        paused_note = paused_note or "This page stays still while you work"
 
     @st.fragment(run_every=every)
     def refreshing():
         data.refresh()
-        _status()
+        indicator(every, paused_note)
         theme.source_notice()
-        body()
+        _body_safely(body)
 
     refreshing()

@@ -182,4 +182,4 @@ def body():
 
 
 shell.show("Review", "Tell the system what items really were, so accuracy can be measured", body,
-           live=False)
+           live=False, paused_note="Paused on this page so nothing moves while you review")

@@ -11,7 +11,10 @@ dashboard server runs in. Nothing here ever makes up data: if the simulator cann
 reached, the dashboard keeps the last data it received and tries again next refresh.
 """
 import csv
+import hashlib
+import io
 import json
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -31,6 +34,7 @@ BOT_ALERT_SOURCE = "Telegram bot (simulator)"
 
 _lock = threading.Lock()
 _last = {"at": 0.0, "status": None}
+_changes = {"n": 0}          # goes up whenever sync() wrote something new
 
 
 def now_myt():
@@ -125,23 +129,48 @@ def _write_alert_log(conn, folder, data, shift):
             elif waiting.get(bin_name) and pct <= full_reset:
                 waiting[bin_name] = False
                 rows.append([ts, "EMPTIED", bin_name, pct, "", "", SIM_ALERT_SOURCE])
+    buf = io.StringIO(newline="")
+    w = csv.writer(buf)
+    w.writerow(["time", "kind", "bin", "percent", "delivered", "by", "source"])
+    w.writerows(rows)
+    text = buf.getvalue()
+    target = folder / ALERTS_CSV
+    try:
+        if target.read_text(encoding="utf-8") == text:
+            return                              # unchanged: keep the file (and its cache) as is
+    except OSError:
+        pass
     tmp = folder / (ALERTS_CSV + ".tmp")
     with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["time", "kind", "bin", "percent", "delivered", "by", "source"])
-        w.writerows(rows)
-    tmp.replace(folder / ALERTS_CSV)
+        f.write(text)
+    tmp.replace(target)
 
 
-def _copy_tables(conn, tables, shift):
+def _digest(block):
+    return hashlib.sha1(json.dumps(block, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _copy_tables(conn, tables, shift, seen=None):
     """New simulators send every table of the shared database. Incremental tables keep the
     simulator's ids (INSERT OR IGNORE, so a review saved here is never overwritten); the
-    small snapshot tables are replaced. Times move to Malaysia time like everything else."""
-    last = {}
+    small snapshot tables are replaced, but only when they changed (`seen`: table -> digest
+    of the last copy, updated here), so a refresh that brings nothing new writes nothing and
+    the dashboard's query cache stays valid. Times move to Malaysia time like everything else.
+    Returns (last ids of the incremental tables, number of tables written)."""
+    last, written = {}, 0
+    seen = {} if seen is None else seen
     for name in INCREMENTAL + SNAPSHOT:
         block = tables.get(name)
         if not block:
             continue
+        if name in SNAPSHOT:
+            digest = _digest(block)
+            if seen.get(name) == digest:
+                continue
+            seen[name] = digest
+        elif not block["rows"]:
+            continue
+        written += 1
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({name})")}
         cols = [c for c in block["columns"] if c in have]
         idx = [block["columns"].index(c) for c in cols]
@@ -161,7 +190,7 @@ def _copy_tables(conn, tables, shift):
         conn.executemany(f"INSERT OR IGNORE INTO {name}({', '.join(cols)}) VALUES({marks})", rows)
         if name in INCREMENTAL and block["rows"] and "id" in block["columns"]:
             last[name] = block["rows"][-1][block["columns"].index("id")]
-    return last
+    return last, written
 
 
 def admin_action(url, alert_id, action, by):
@@ -218,6 +247,8 @@ def sync(url, folder):
         status = {"url": url, "ok": False, "state": "", "message": "",
                   "new_drops": 0, "new_levels": 0,
                   "sim_time": state.get("sim_time", ""),         # Malaysia time, last success
+                  "fetched_epoch": state.get("last_ok_epoch"),   # our clock, last success
+                  "changes": _changes["n"],
                   "telegram": state.get("telegram", False)}
         try:
             data = _fetch(url, state)
@@ -235,9 +266,13 @@ def sync(url, folder):
             conn = db.connect(folder / "echobin.db")
             try:
                 if tables:                              # simulator with the shared services
+                    seen = dict(state.get("snapshots") or {})
                     with conn:
-                        last = _copy_tables(conn, tables, shift)
+                        last, written = _copy_tables(conn, tables, shift, seen)
                     state.update({f"{t}_id": i for t, i in last.items()})
+                    state["snapshots"] = seen           # saved only after the commit
+                    if written:
+                        _changes["n"] += 1
                     det = tables.get("detections", {}).get("rows", [])
                     lvl = tables.get("bin_levels", {}).get("rows", [])
                 else:                                   # older simulator: the CSV rows
@@ -245,6 +280,8 @@ def sync(url, folder):
                     lvl_rows = [x[1:] for x in data["levels_db"]] + data["levels_csv"]
                     lvl = sorted((r for r in (_clean_level(x, shift) for x in lvl_rows) if r),
                                  key=lambda r: r[0])
+                    if det or lvl:
+                        _changes["n"] += 1
                     with conn:
                         conn.executemany("INSERT INTO detections(ts, predicted, confidence, "
                                          "sent_to_bin) VALUES(?,?,?,?)", det)
@@ -261,11 +298,16 @@ def sync(url, folder):
             state["telegram"] = bool(data.get("telegram"))
             state["admin_actions"] = bool(data.get("admin_actions"))
             state["shared_services"] = bool(tables)
+            state["last_ok_epoch"] = time.time()
             (folder / STATE_FILE).write_text(json.dumps(state))
             status.update(ok=True, state="live", new_drops=len(det), new_levels=len(lvl),
+                          fetched_epoch=state["last_ok_epoch"], changes=_changes["n"],
                           sim_time=state["sim_time"], telegram=state["telegram"],
                           admin_actions=state["admin_actions"],
                           shared_services=state["shared_services"])
+        except sqlite3.Error as exc:
+            status["state"] = "error"
+            status["message"] = f"The dashboard's copy of the data could not be updated ({exc})."
         except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as exc:
             status["state"], status["message"] = _describe(exc)
         _last.update(at=time.time(), status=status)

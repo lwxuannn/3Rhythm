@@ -37,6 +37,26 @@ streamlit run dashboard/app.py
 
 Run it from the folder where `echobin_host.py live` writes `detections.csv` and `bin_levels.csv`. The dashboard copies new rows into `echobin.db` (SQLite) every time the page refreshes, so nothing needs to change in the host script. Updates run by themselves; the **Live** button at the top changes how often or turns them off. The Review page stays still while you work.
 
+### Live updates (no browser refresh needed)
+
+Every admin page except Review and Reports updates by itself every **3 seconds**: bin levels, new
+alerts, "I'm on it" from Telegram, emptying in progress and done, new detections (History) and
+component health. Only the page body is a Streamlit fragment (`@st.fragment(run_every=3)` in
+`shell.py`); the menu, header and controls are not re-run, and the fragment only runs while the
+browser tab is connected.
+
+- **Reads only.** A live update reads the database (and, on the website, asks the simulator for
+  new rows). It never decides an alert or sends a Telegram message; those happen in the host or
+  simulator that receives the bin reading, whether or not a dashboard is open.
+- **Never stale.** Results are cached until the database changes. "Changes" is judged by the file
+  times *and* by one small read-only query (`data.SIGNATURE_SQL`) that also notices updates that
+  add no rows, such as an alert being acknowledged.
+- **Honest indicator.** Under the page title: `LIVE · Connected`, the time of the last
+  *successful* read, and how often it updates. If the database or the simulator cannot be read,
+  it says `Not live`, keeps showing the last data that was read, and warns that it may be out of
+  date. It tries again by itself.
+- **History** keeps the item you selected (by its id) while new items arrive at the top.
+
 Set your own password with `ECHOBIN_ADMIN_PASSWORD` before starting Streamlit (on the website: an app secret with that name). Without it, the default in `auth.py` is used, which anyone who can read this repository also knows. This is basic protection for a demo, not real security.
 
 ## Try it before the hardware works
@@ -77,7 +97,7 @@ The public website cannot reach `127.0.0.1` on your laptop, so the website uses 
 | `router.py` | Pages, menu and page addresses |
 | `app_pages/` | One file per page |
 | `shell.py` | Frame of an admin page: header, period, live updates |
-| `data.py` | All reading for the pages, cached until the database changes |
+| `data.py` | All reading for the pages, cached until the database changes; last good data if a read fails |
 | `machine.py`, `sounds.py` | Homepage drawing and the recorded sound waves |
 | `theme.py`, `style.css` | Light and dark colours, logo, page header, light / dark switch; all style rules (see `DESIGN.md`) |
 | `ui.py`, `charts.py` | Shared cards, bin levels, rows and charts |

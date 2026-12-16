@@ -2,6 +2,8 @@
 
 A command being sent and the ESP32 confirming its servo sequence are shown as different steps;
 nothing here claims an item physically reached its bin, because no sensor checks that."""
+from functools import partial
+
 import pandas as pd
 import streamlit as st
 
@@ -47,6 +49,18 @@ def trail(det_id):
         alt=f"Audit trail of detection {item['uid']}")
 
 
+def _pick(key, ids):
+    """Remember the chosen item by its id, not its row: with live updates new items are added
+    at the top, and the audit trail must stay on the item the admin picked."""
+    rows = st.session_state[key].selection.rows
+    st.session_state["hist_pick"] = int(ids[rows[0]]) if rows and rows[0] < len(ids) else None
+
+
+def _close():
+    st.session_state["hist_pick"] = None
+    st.session_state["hist_ver"] = st.session_state.get("hist_ver", 0) + 1   # clears the row
+
+
 def body():
     period = data.period()
     with st.container(horizontal=True, vertical_alignment="bottom"):
@@ -67,21 +81,32 @@ def body():
             "Sorting": found["sort_status"].map(db.SORT_LABELS).fillna("Not recorded"),
             "Review": found["review_status"].fillna("").str.title().replace("", "—"),
             "Really was": found["true_label"].fillna("—").str.title()})
-        picked = st.dataframe(
-            table, hide_index=True, height=360, key="hist_table", on_select="rerun",
+        ids = [int(i) for i in found["id"]]
+        # A new key whenever the rows above could move (new items, other filters), so a
+        # highlighted row never points at a different item than the trail below.
+        key = (f"hist_table_{material}_{review}_{period.name}_{ids[0]}_"
+               f"{st.session_state.get('hist_ver', 0)}")
+        pick = st.session_state.get("hist_pick")
+        st.dataframe(
+            table, hide_index=True, height=360, key=key, on_select=partial(_pick, key, ids),
+            selection_default={"selection": {"rows": [ids.index(pick)]}} if pick in ids else None,
             selection_mode="single-row", column_config={
                 "Time": st.column_config.DatetimeColumn(format="D MMM, HH:mm:ss"),
                 "Confidence": st.column_config.ProgressColumn(format="%d%%", min_value=0,
                                                               max_value=100)},
             alt="Detections with their sorting and review status")
-        st.caption(f"{len(found)} newest items shown. Select a row to see its audit trail.")
-    rows = picked.selection.rows if picked else []
+        st.caption(f"{len(found)} newest items shown. New items appear at the top by themselves. "
+                   "Select a row to see its audit trail.")
     with ui.panel("trail", "Audit trail"):
-        if rows:
-            trail(int(found.iloc[rows[0]]["id"]))
-        else:
+        if pick is None:
             st.caption("Select an item above.")
+            return
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"Item {pick}. It stays here while new items arrive.")
+            st.button("Close", key="hist_close", icon=":material/close:", on_click=_close)
+        trail(pick)
 
 
-# live=False: the selection must not jump while somebody reads a trail
-shell.show("History", "Every detection, and what happened to it step by step", body, live=False)
+# Live: new detections and their sorting / review status appear by themselves. The chosen
+# item is kept by its id (see _pick), so the audit trail does not jump.
+shell.show("History", "Every detection, and what happened to it step by step", body)

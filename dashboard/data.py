@@ -6,7 +6,10 @@ Where new rows come from: the CSV files of echobin_host.py (app.py), or the simu
 and then the same CSV files (cloud_app.py sets `fetch`).
 """
 import os
-from collections import namedtuple
+import sqlite3
+import threading
+import time
+from collections import OrderedDict, namedtuple
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -51,23 +54,86 @@ def _stamp(path):
         return None
 
 
+# Change signature: one small read that moves whenever anything a page shows can change.
+# File times alone are not enough: an UPDATE (an alert acknowledged in Telegram) can leave
+# echobin.db-wal the same size, and on some systems its time is not updated at once.
+SIGNATURE_SQL = """SELECT
+  (SELECT max(id) FROM detections), (SELECT max(id) FROM events),
+  (SELECT max(id) FROM bin_levels), (SELECT max(id) FROM review_log),
+  (SELECT max(id) FROM notifications), (SELECT count(*) FROM notifications WHERE status='pending'),
+  (SELECT total(attempts) FROM notifications), (SELECT max(id) FROM collections),
+  (SELECT group_concat(id || ':' || status || ':' || coalesce(acknowledged_ts, '') || ':'
+                       || coalesce(worker, '') || ':' || coalesce(last_percent, '') || ':'
+                       || coalesce(severity, '') || ':' || coalesce(reminders, ''), ',')
+     FROM alerts WHERE status != 'resolved'),
+  (SELECT count(*) FROM alerts), (SELECT count(*) FROM alerts WHERE status = 'resolved'),
+  (SELECT max(epoch) FROM bin_state), (SELECT max(updated_ts) FROM heartbeats)"""
+CHECK_TIMEOUT_S = 2          # a locked or missing database answers quickly, never blocks a page
+
+
+def _signature(path):
+    """(ok, signature or error text). Read-only, never creates the database."""
+    if not Path(path).exists():
+        return False, "echobin.db does not exist yet"
+    try:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True,
+                               timeout=CHECK_TIMEOUT_S)
+        try:
+            return True, conn.execute(SIGNATURE_SQL).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):     # an old database: fall back to the file times
+            return True, ("old schema",)
+        return False, f"{type(exc).__name__}: {exc}"
+    except sqlite3.Error as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
 def refresh():
-    """Bring new rows into the database. Cheap when nothing changed."""
+    """Bring new rows into the database, then check that it can be read. Cheap when nothing
+    changed. Never raises: problems are kept in st.session_state["live"] for the page header,
+    and the pages keep showing the last data that was read successfully.
+
+    Read-only towards the outside world: no alert is decided and no message is sent here
+    (that happens in the host or simulator that receives the readings)."""
+    live = st.session_state.setdefault("live", {"ok": None, "last_ok": None, "error": ""})
+    live["checked"] = time.time()
+    problems = []
     if fetch:
-        fetch()
+        try:
+            fetch()
+        except Exception as exc:        # the simulator link must never break the page
+            problems.append(f"Simulator link failed ({type(exc).__name__})")
+        src = st.session_state.get("data_source") or {}
+        if not src.get("ok"):
+            problems.append(src.get("message") or "The simulator could not be reached")
     now = (str(folder()), *map(_stamp, files()), (folder() / "echobin.db").exists())
     # (the CSV import below is a no-op for rows the host already wrote with a detection id)
-    if st.session_state.get("synced") == now:
-        return
-    conn = connect()
-    try:
-        db.sync(conn, *files())
-    finally:
-        conn.close()
-    st.session_state["synced"] = (*now[:-1], True)
+    if st.session_state.get("synced") != now:
+        try:
+            conn = connect()
+            try:
+                db.sync(conn, *files())
+            finally:
+                conn.close()
+            st.session_state["synced"] = (*now[:-1], True)
+        except (sqlite3.Error, OSError) as exc:
+            problems.append(f"New rows could not be stored ({type(exc).__name__}: {exc})")
+    ok, sig = _signature(folder() / "echobin.db")
+    if ok:
+        st.session_state["db_signature"] = sig
+    else:
+        problems.append(f"The database could not be read ({sig})")
+    live["db_ok"] = ok
+    live["ok"] = not problems
+    live["error"] = "; ".join(problems)
+    if not problems:
+        live["last_ok"] = live["checked"]
+    return live["ok"]
 
 
-@st.cache_data(max_entries=200, show_spinner=False)
+@st.cache_data(max_entries=200, ttl=600, show_spinner=False)
 def _query(path, stamp, name, args):
     conn = db.connect(path)
     try:
@@ -77,15 +143,45 @@ def _query(path, stamp, name, args):
 
 
 def db_stamp():
-    """Changes whenever the database does. With WAL, new rows sit in echobin.db-wal until a
-    checkpoint, so that file counts too."""
+    """Changes whenever the database does: the file times (with WAL, new rows sit in
+    echobin.db-wal until a checkpoint, so that file counts too) and the change signature
+    read by refresh()."""
     path = folder() / "echobin.db"
-    return _stamp(path), _stamp(path.with_name("echobin.db-wal"))
+    return (_stamp(path), _stamp(path.with_name("echobin.db-wal")),
+            st.session_state.get("db_signature"))
+
+
+_last_good = OrderedDict()           # (path, name, args) -> last result read successfully
+_last_good_lock = threading.Lock()
+LAST_GOOD_MAX = 300
 
 
 def get(name, *args):
-    """Result of echobin_db.<name>(conn, *args), kept until the database changes."""
-    return _query(str(folder() / "echobin.db"), db_stamp(), name, args)
+    """Result of echobin_db.<name>(conn, *args), kept until the database changes.
+    If the database cannot be read right now, the last result read successfully is shown
+    (the page header then says the data may be out of date); without one, the error is raised
+    for shell.show to report."""
+    path = str(folder() / "echobin.db")
+    key = (path, name, repr(args))
+    live = st.session_state.get("live") or {}
+    if live.get("db_ok") is False:
+        with _last_good_lock:
+            if key in _last_good:
+                return _last_good[key]
+    try:
+        result = _query(path, db_stamp(), name, args)
+    except (sqlite3.Error, OSError):
+        with _last_good_lock:
+            if key in _last_good:
+                live["ok"] = False
+                return _last_good[key]
+        raise
+    with _last_good_lock:
+        _last_good[key] = result
+        _last_good.move_to_end(key)
+        while len(_last_good) > LAST_GOOD_MAX:
+            _last_good.popitem(last=False)
+    return result
 
 
 def simulator_mode():
