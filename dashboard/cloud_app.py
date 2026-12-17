@@ -1,8 +1,10 @@
 """
 3Rhythm Dashboard website (Streamlit Community Cloud).
 
-Runs the same pages as app.py (see router.py) with live data from the 3Rhythm Simulator (sim_demo/sim_server.py).
-It never shows made-up data: if the simulator is asleep it says so, keeps the last data it
+Runs the same pages as app.py (see router.py) with live data from one source, chosen by
+ECHOBIN_SIM_URL: the 3Rhythm Simulator (sim_demo/sim_server.py, the default) or the real
+hardware, shared from its laptop. The source says which it is, and the pages name it.
+It never shows made-up data: if the source cannot be reached it says so, keeps the last data it
 received and tries again on the next refresh.
 
 Main file path to use when deploying:  dashboard/cloud_app.py
@@ -46,9 +48,8 @@ def fetch_simulator_data():
     if "data_source" in st.session_state:
         status = sim_link.sync(SIM_URL, SIM_DIR)
     else:
-        with st.spinner("Connecting to the simulator..."):
+        with st.spinner("Connecting to the live data..."):
             status = sim_link.sync(SIM_URL, SIM_DIR)
-    status["kind"] = "simulation"
     st.session_state["data_source"] = status
 
 

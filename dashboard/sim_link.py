@@ -109,7 +109,7 @@ def _write_alert_log(conn, folder, data, shift):
       level, marked as simulator alerts with NO Telegram message (delivered left empty)."""
     rows = []
     bot_log = data.get("telegram_log") or []
-    if data.get("telegram") or bot_log:
+    if data.get("telegram") or bot_log or data.get("source") == "hardware":
         for r in bot_log:
             if len(r) < 5:
                 continue
@@ -222,7 +222,12 @@ def admin_action(url, alert_id, action, by):
     return bool(reply.get("ok")), reply.get("message") or reply.get("error") or ""
 
 
-def _describe(exc):
+def _describe(exc, kind="simulation"):
+    if kind == "hardware":
+        if isinstance(exc, (urllib.error.URLError, OSError, json.JSONDecodeError)):
+            return ("offline", "The hardware laptop cannot be reached. It must be on, online and "
+                               "sharing its data.")
+        return ("error", f"Unexpected answer from the hardware laptop ({type(exc).__name__}).")
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code == 404:
             return ("not_ready", "The simulator is online but has no dashboard link yet "
@@ -235,6 +240,12 @@ def _describe(exc):
     return ("error", f"Unexpected answer from the simulator ({type(exc).__name__}).")
 
 
+def _forget(folder):
+    """Delete the dashboard's copy of the data, to start again from scratch."""
+    for name in ("echobin.db", "echobin.db-wal", "echobin.db-shm", ALERTS_CSV, STATE_FILE):
+        (folder / name).unlink(missing_ok=True)
+
+
 def sync(url, folder):
     """Copy new simulator rows into folder/echobin.db. Returns a status dict for the page.
     Safe to call on every page run: it asks the simulator at most every few seconds."""
@@ -244,7 +255,15 @@ def sync(url, folder):
             return _last["status"]
         folder.mkdir(parents=True, exist_ok=True)
         state = _read_state(folder)
-        status = {"url": url, "ok": False, "state": "", "message": "",
+        # Another address is another data source: never show its rows under the new name.
+        address = hashlib.sha256(url.encode()).hexdigest()[:16]
+        if state and state.get("address") != address:
+            _forget(folder)
+            state = {}
+        # Before the first answer only the address tells them apart: the real hardware is
+        # shared from a laptop through a Cloudflare tunnel.
+        kind = state.get("kind") or ("hardware" if ".trycloudflare.com" in url else "simulation")
+        status = {"url": url, "kind": kind, "ok": False, "state": "", "message": "",
                   "new_drops": 0, "new_levels": 0,
                   "sim_time": state.get("sim_time", ""),         # Malaysia time, last success
                   "fetched_epoch": state.get("last_ok_epoch"),   # our clock, last success
@@ -252,13 +271,15 @@ def sync(url, folder):
                   "telegram": state.get("telegram", False)}
         try:
             data = _fetch(url, state)
-            if not data.get("simulated"):
-                raise ValueError("the server did not mark its data as simulated")
+            kind = ("simulation" if data.get("simulated") else
+                    "hardware" if data.get("source") == "hardware" else None)
+            if not kind:
+                raise ValueError("the server did not say where its data comes from")
+            status["kind"] = kind
             if data.get("session") != state.get("session"):
                 # New simulator run (fresh data or the online server restarted):
                 # start the dashboard's copy from scratch so nothing is counted twice.
-                for name in ("echobin.db", "echobin.db-wal", "echobin.db-shm"):
-                    (folder / name).unlink(missing_ok=True)
+                _forget(folder)
                 state = {"session": data.get("session")}
                 data = _fetch(url, state)
             shift = _to_myt_shift(data)
@@ -295,6 +316,7 @@ def sync(url, folder):
             if data["levels_db"]:
                 state["lvl_id"] = data["levels_db"][-1][0]
             state["sim_time"] = _shift(data["server_time"], shift)
+            state["kind"], state["address"] = kind, address
             state["telegram"] = bool(data.get("telegram"))
             state["admin_actions"] = bool(data.get("admin_actions"))
             state["shared_services"] = bool(tables)
@@ -309,6 +331,6 @@ def sync(url, folder):
             status["state"] = "error"
             status["message"] = f"The dashboard's copy of the data could not be updated ({exc})."
         except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as exc:
-            status["state"], status["message"] = _describe(exc)
+            status["state"], status["message"] = _describe(exc, status["kind"])
         _last.update(at=time.time(), status=status)
         return status

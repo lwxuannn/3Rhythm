@@ -138,12 +138,19 @@ def page_header(title, subtitle):
 
 # ------------------------------------------------------------------ data source
 def data_source():
-    """What cloud_app.py found out about the simulator (None when app.py runs on its own)."""
+    """What cloud_app.py found out about the simulator or the hardware laptop (None when
+    app.py runs on its own)."""
     return st.session_state.get("data_source")
 
 
+def from_simulator():
+    """True only for simulated data; False for real hardware, on the website or a laptop."""
+    src = data_source()
+    return bool(src) and src.get("kind") != "hardware"
+
+
 def source_notice():
-    """A notice when the simulator cannot be reached right now."""
+    """A notice when the simulator or the hardware laptop cannot be reached right now."""
     src = data_source()
     if not src or src.get("ok"):
         return

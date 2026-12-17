@@ -63,20 +63,26 @@ Set your own password with `ECHOBIN_ADMIN_PASSWORD` before starting Streamlit (o
 
 Run the website version on your laptop with the 3Rhythm Simulator (next section). It shows live data from the 3Rhythm Simulator: drop an item there and it appears on the dashboard.
 
-## Website version (`cloud_app.py`): live data from the 3Rhythm Simulator
+## Website version (`cloud_app.py`): live data from the simulator or the real hardware
 
 `cloud_app.py` is the entry file for Streamlit Community Cloud. It shows the same pages as `app.py`. Only signed-in admin pages contact the simulator, so the homepage opens at once.
 
 | Setting (app secret or environment variable) | Default | What it does |
 |---|---|---|
 | `ECHOBIN_ADMIN_PASSWORD` | see `auth.py` | Admin password |
-| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Address of the 3Rhythm Simulator |
+| `ECHOBIN_SIM_URL` | `https://echobin.onrender.com` | Where the data comes from: the 3Rhythm Simulator, or the private address the hardware laptop shows when it shares its data |
 
 How the link works: the simulator (`sim_demo/sim_server.py`) has a read-only endpoint, `GET /api/dashboard_export`. On every refresh the dashboard (`sim_link.py`) asks it for the new drops, bin levels and alerts only, and copies them into its own `echobin.db`, so nothing is counted twice. With live updates on (the default) every drop or bin-slider change appears within one refresh.
 
 - **Times** are Malaysia time (UTC+8) everywhere: drop times, "x min ago", charts, periods and alerts. "Last update" under the page title is the simulator's own clock at its last successful answer, so it stops when the simulator cannot be reached.
 - **No made-up data.** If the simulator is asleep the page says "Waking up the simulator", keeps the last data it received and tries again on every refresh. The free online simulator sleeps after 15 minutes without visitors; opening https://echobin.onrender.com wakes it up in about a minute. When it restarts, its data starts empty and the dashboard starts over too (reviews saved on the website are lost then).
 - **Alerts page.** The simulator's alert lifecycle and delivery log are copied as they are: "Sent" only when Telegram accepted the message, "Not sent: Telegram off" when the simulator has no bot token. An older simulator without the shared services still gets the old view.
+
+**Real hardware.** Set `ECHOBIN_SIM_URL` to the address shown by the hardware laptop, at the top of the app's secrets. The website then shows only real drops and bin levels and says "real hardware" instead of "simulator". Delete the line to go back to the simulator.
+
+- The address works like a password, so the pages never show it. It changes each time the laptop starts sharing again.
+- The laptop must be on, online and sharing. If it is not, the page says so and keeps the last data it received.
+- Review items on the laptop dashboard. Answers given on the website stay in its own copy, which starts over when an item is reviewed on the laptop or the app restarts.
 
 Use it with the simulator on your own laptop:
 

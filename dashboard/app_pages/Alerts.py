@@ -28,6 +28,8 @@ def explain():
     src = theme.data_source()
     if not src:
         return "Messages the Telegram bot sent to the workers' group."
+    if not theme.from_simulator():
+        return "Alerts from the real bin sensors."
     if src.get("telegram"):
         return "The simulator runs the Telegram bot, so these messages were really sent."
     return ("Simulator alerts: full when a bin slider passes 80%, emptied when it goes back to 75% "
@@ -72,7 +74,7 @@ def legacy():
     st.caption(explain() + " (Recorded before alerts were stored in the database.)")
     if log.empty:
         st.info("**No alerts yet.** Push a bin slider in the 3Rhythm Simulator above 80%."
-                if theme.data_source() else
+                if theme.from_simulator() else
                 "**No alerts yet.** They appear once echobin_host.py live or telegram_demo.py has "
                 "sent its first message.", icon=":material/notifications:")
         return
@@ -130,7 +132,7 @@ def legacy():
 
 def explain_new():
     src = theme.data_source()
-    if src and not src.get("telegram"):
+    if src and not src.get("telegram") and theme.from_simulator():
         return ("Alerts are decided by the simulator. Its Telegram bot is off, so messages are "
                 "recorded as “Not sent: Telegram off”, never as sent.")
     return ("Alerts are decided by the program that receives the bin readings (laptop host or "
@@ -144,6 +146,9 @@ def actions_allowed():
         return True, ""
     if src.get("admin_actions"):
         return True, ""
+    if not theme.from_simulator():
+        return False, ("This website only shows the hardware's alerts. Manage them on the laptop "
+                       "dashboard, or press “I'm on it” in Telegram.")
     return False, ("Alert actions on the website need the same ECHOBIN_ADMIN_API_KEY in the "
                    "app's secrets and on the simulator. Workers can still press “I'm on it” "
                    "in Telegram.")
@@ -213,7 +218,7 @@ def body():
             legacy()
             return
         st.caption(explain_new())
-        st.info("Push a bin slider in the 3Rhythm Simulator above 80%." if theme.data_source()
+        st.info("Push a bin slider in the 3Rhythm Simulator above 80%." if theme.from_simulator()
                 else "Alerts appear when a bin reading from echobin_host.py live reaches "
                      f"{ui.FULL_PERCENT}%.", title="No alerts yet",
                 icon=":material/notifications:")
