@@ -25,18 +25,23 @@ def components(conn, source, files):
              if b in levels and ui.seconds_ago(levels[b]["ts"]) <= ui.STALE_SECONDS]
     out = []
 
+    simulated = bool(source) and source.get("kind") != "hardware"
     if source:
+        link = "Simulator link" if simulated else "Hardware link"
         if source.get("ok"):
-            out.append(("Simulator link", "ok", "Connected",
+            out.append((link, "ok", "Connected",
                         f"Last answer {source['sim_time'][11:]} Malaysia time"))
         else:
-            out.append(("Simulator link", "warn", "Not reachable",
+            out.append((link, "warn", "Not reachable",
                         source.get("message") or "Trying again on every refresh"))
+    if simulated:
         out.append(("ESP32 controller", "", "Simulated",
                     "No physical ESP32 is connected. All readings come from the simulator."))
     else:
         file_age = _file_age(files)
-        if file_age is None:
+        if source:
+            pass                          # the laptop's files are not on the website
+        elif file_age is None:
             out.append(("Laptop recorder", "", "No files found",
                         "Start echobin_host.py live. It writes detections.csv and bin_levels.csv."))
         else:
@@ -53,7 +58,7 @@ def components(conn, source, files):
             out.append(("ESP32 controller", "warn", "Not heard from",
                         f"Last heard {ui.age(seen)}. It may be off or disconnected from Wi-Fi."))
 
-    out.append(("Last sound" if source else "Microphone, last sound", "",
+    out.append(("Last sound" if simulated else "Microphone, last sound", "",
                 ui.age(last["detection"]) if last["detection"] else "None yet",
                 "Time of the last classified item. A quiet microphone and a broken one look the "
                 "same until something is dropped."))
@@ -69,15 +74,16 @@ def components(conn, source, files):
 def issues(conn, source, alert_summary):
     """Things an administrator should look at now, as (state, text)."""
     out = []
+    simulated = bool(source) and source.get("kind") != "hardware"
     if source and not source.get("ok"):
-        out.append(("warn", source.get("message") or "The simulator cannot be reached."))
+        out.append(("warn", source.get("message") or "The live data cannot be reached."))
     levels = db.latest_levels(conn)
     for name in db.BIN_ORDER:
         info = levels.get(name)
         state, words, percent = ui.bin_status(info)
         if info is None:
             out.append(("", f"{name.title()} bin: no reading yet."
-                            + ("" if source else " The sensor may need calibration "
+                            + ("" if simulated else " The sensor may need calibration "
                                "(CAL EMPTY and CAL FULL).")))
         elif words == "Sensor silent":
             out.append(("warn", f"{name.title()} bin sensor is silent. Last reading "

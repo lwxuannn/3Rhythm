@@ -104,10 +104,10 @@ def refresh():
         try:
             fetch()
         except Exception as exc:        # the simulator link must never break the page
-            problems.append(f"Simulator link failed ({type(exc).__name__})")
+            problems.append(f"Live data link failed ({type(exc).__name__})")
         src = st.session_state.get("data_source") or {}
         if not src.get("ok"):
-            problems.append(src.get("message") or "The simulator could not be reached")
+            problems.append(src.get("message") or "The live data could not be reached")
     now = (str(folder()), *map(_stamp, files()), (folder() / "echobin.db").exists())
     # (the CSV import below is a no-op for rows the host already wrote with a detection id)
     if st.session_state.get("synced") != now:

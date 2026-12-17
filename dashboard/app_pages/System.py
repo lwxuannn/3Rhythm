@@ -23,7 +23,7 @@ def components(source):
     rows = data.get("heartbeats")
     # Heartbeats hold epoch seconds, so ages are right in any time zone. On the website the
     # copy stops updating while the simulator sleeps, and its parts turn Stale, not "Online".
-    found = health.overview(rows, now=time.time(), mode="simulator" if source else "hardware")
+    found = health.overview(rows, now=time.time(), mode="simulator" if theme.from_simulator() else "hardware")
     ok, detail = data.database_check()
     for item in found:
         if item["component"] == "database":
@@ -33,7 +33,8 @@ def components(source):
                 item.update(status="online", detail=f"Checked just now: {detail}")
     items = []
     if source:
-        items.append((f"{ui.dot('ok' if source.get('ok') else 'warn')}Simulator link",
+        items.append((f"{ui.dot('ok' if source.get('ok') else 'warn')}"
+                      f"{'Simulator' if theme.from_simulator() else 'Hardware'} link",
                       "Connected" if source.get("ok") else "Not reachable",
                       f"<span>{ui.esc(source.get('message') or 'Last answer ' + source.get('sim_time', '')[11:])}"
                       "</span>"))

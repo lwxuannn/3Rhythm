@@ -63,6 +63,10 @@ def _sidebar(menu, current):
                     with st.container(key="nav_current" if here else None):
                         st.page_link(p, width="stretch")
         src = theme.data_source()
-        if src:
+        if src and not theme.from_simulator():
+            # (the address is private: never show it)
+            st.html(f'<div class="eb-side-note">Live data from the real {theme.BRAND} '
+                    'hardware.</div>')
+        elif src:
             st.html(f'<div class="eb-side-note">Live data from the {theme.BRAND} Simulator. '
                     f'<a href="{src["url"]}" target="_blank">Open the simulator</a></div>')

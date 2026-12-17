@@ -61,7 +61,8 @@ def indicator(every, paused_note=None):
     live = st.session_state.get("live") or {}
     src = theme.data_source()
     last_ok = live.get("last_ok")
-    where = "the simulator" if src else "the database"
+    where = ("the simulator" if theme.from_simulator() else
+             "the real hardware" if src else "the database")
     if live.get("ok"):
         head = ("ok", f"LIVE · Connected to {where}") if every else ("", f"Connected to {where}")
     elif last_ok:

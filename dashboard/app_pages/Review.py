@@ -10,6 +10,7 @@ import auth
 import data
 import echobin_db as db
 import shell
+import theme
 import ui
 from echobin_core.config import settings
 
@@ -145,6 +146,9 @@ def table():
 
 
 def body():
+    if theme.data_source() and not theme.from_simulator():
+        st.info("**Review on the laptop dashboard instead.** Answers given on this website are "
+                "not sent to the hardware laptop and can be lost.", icon=":material/info:")
     left, right = st.columns([1.2, 1], gap="small")
     with left, ui.panel("next", "Check the next item", height="stretch"):
         next_item()

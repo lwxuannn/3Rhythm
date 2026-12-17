@@ -59,7 +59,9 @@ def body():
                  icon=":material/delete:")
     if not levels and not data.get("last_events")["detection"]:
         st.info("**No items yet.** Drop an item in the 3Rhythm Simulator and move its bin-level "
-                "sliders. They appear here at the next update." if theme.data_source() else
+                "sliders. They appear here at the next update." if theme.from_simulator() else
+                "**No items yet.** Drop an item on the real machine. It appears here at the next "
+                "update." if theme.data_source() else
                 "**No data yet.** Start echobin_host.py in live mode, or run dashboard/cloud_app.py "
                 "to see data from the 3Rhythm Simulator.", icon=":material/inbox:")
     numbers(period)
