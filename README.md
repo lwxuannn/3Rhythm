@@ -82,7 +82,7 @@ Full list with photos: [Hardware Components (BUY).md](Hardware%20Components%20%2
 |---|---|
 | INMP441 | SCK GPIO 4, WS GPIO 5, SD GPIO 6, L/R to GND, VDD to 3V3 |
 | Servos | Chute GPIO 15, left board GPIO 16, right board GPIO 17 |
-| TCA9548A | SDA GPIO 8, SCL GPIO 9; sensors on mux channels 0 to 4 in bin order |
+| TCA9548A | SDA GPIO 8, SCL GPIO 9, RST GPIO 10; sensors on mux channels 0, 2, 3, 4, 5 in bin order (channel 1 unused) |
 
 Power the three servos from the separate 5 V supply, never from the ESP32, and **connect the supply's ground to the ESP32 ground**.
 
@@ -120,7 +120,7 @@ Open `notebooks/trash_sound_classifier.ipynb` in Google Colab. Put your recordin
 
 ### 2. Flash the ESP32
 
-1. In the Arduino IDE, install the **esp32** board package (version 3.x) and the libraries **ESP32Servo** and **Adafruit VL53L0X**.
+1. In the Arduino IDE, install the **esp32** board package (version 3.x) and the library **Adafruit VL53L0X**.
 2. Copy `esp32_echobin/secrets.example.h` to `secrets.h` and set your 2.4 GHz Wi-Fi name, password, and the laptop's IPv4 address.
 3. Select **ESP32S3 Dev Module** and upload.
 
@@ -152,7 +152,7 @@ python echobin_host.py cmd "CAL FULL glass"         # bin full; repeat for every
 python echobin_host.py cmd TEST                     # visit every bin once
 ```
 
-The chute angles in the firmware (glass 0°, metal 45°, plastic 90°, paper 135°, reject 180°) are starting values and need adjusting on the real mechanism.
+The chute angles in the firmware (glass 30°, metal 60°, plastic 90°, paper 120°, reject 150°) are starting values and need adjusting on the real mechanism.
 
 ### 6. Run the sorter
 

@@ -1,48 +1,52 @@
 /*
- * 3Rhythm ESP32-S3 firmware
+ * 3Rhythm ESP32-S3 firmware (single-door version)
  *
  * Runtime flow:
  *   INMP441 audio -> laptop AI classifier -> SORT <bin> over UDP
- *   ESP32 points swing chute -> opens both acrylic doors -> waits for drop
- *   -> closes doors -> returns chute to plastic/center.
+ *   ESP32 swings the chute to the bin -> door servo turns 90 degrees to drop
+ *   the item -> door closes -> chute returns to the plastic/center position.
  *   Five VL53L0X sensors are read one-at-a-time through a TCA9548A mux.
  *   Level telemetry and 80% full alerts are sent to the laptop over UDP.
  *
  * Board: ESP32-S3-DevKitC-1-N8R8, Espressif Arduino core 3.x.
- * Libraries: ESP32Servo, Adafruit_VL53L0X.
+ * Library: Adafruit_VL53L0X.
  *
  * PIN MAP (ESP32-S3-DevKitC-1):
  *   INMP441: VDD=3V3, GND=GND, SCK=GPIO4, WS=GPIO5, SD=GPIO6, L/R=GND.
- *   Chute servo signal=GPIO15; left-door servo signal=GPIO16;
- *   right-door servo signal=GPIO17.
- *   TCA9548A: SDA=GPIO8, SCL=GPIO9, VCC=3V3, GND=GND.
- *   VL53L0X sensors: mux channels 0..4, in BINS[] order below.
+ *   Door servo signal  = GPIO15
+ *   Chute servo signal = GPIO16
+ *   TCA9548A: SDA=GPIO8, SCL=GPIO9, RST=GPIO10, VCC=3V3, GND=GND.
+ *   VL53L0X sensors: mux channels 0, 2, 3, 4, 5, in BINS[] order below
+ *   (channel 1 is never opened, as in the working sensor test).
  *
  * POWER:
- *   Power all three MG996R servos from the separate regulated 5 V supply.
+ *   Power both MG996R servos from the separate regulated 5 V supply.
  *   Join that supply's GND to ESP32 GND. Do not power servos from ESP32 3V3.
- *   Sensor and I2C signal voltage must be safe for 3.3 V ESP32 GPIO.
  *
- * MECHANICAL CALIBRATION:
- *   Chute commands assume plastic=center=90, metal=45, glass=0,
- *   paper=135 and reject=180 degrees. These are requested logical positions;
- *   if the installed servo or linkage reaches a stop early, adjust the angles
- *   below before attaching the mechanism. Door boards open 45 degrees each
- *   in opposite directions (90 degrees total gap). Tune the named constants
- *   to the actual hinges. Test with the boards unloaded first.
+ * CHUTE ANGLES (bins from the left: glass, metal, plastic, paper, reject):
+ *   Logical angle   -90   -45    0    +45   +90
+ *   Bin            glass metal plastic paper reject
+ *   Servo command    0     45    90   135   180   (logical + 90)
+ *   The chute home position is 0 (plastic, centre).
+ *
+ * DOOR: closed = 0 degrees, open = 90 degrees (a sharp 90 degree turn).
+ *   If your door is mounted the other way round, swap DOOR_CLOSED_DEG and
+ *   DOOR_OPEN_DEG below. Test with nothing on the board first.
  *
  * UDP:
  *   Audio ESP32 -> laptop: 5005 (uint32 sequence + signed int16 PCM)
  *   Commands laptop -> ESP32: 5006
  *   Telemetry/alerts ESP32 -> laptop: 5007 (LEVEL/FULL text records)
  *
- * Commands: SORT <bin>, SERVOS <left> <right> <chute>, HOME, TEST, PING,
- *           LEVELS, CAL EMPTY <bin>, CAL FULL <bin>
+ * Commands: SORT <bin>, TEST, HOME, PING, LEVELS, CAL EMPTY <bin>, CAL FULL <bin>
+ *   Calibration helpers:
+ *     CHUTE <-90..90>     move chute to a logical angle (0 = centre)
+ *     DOOR OPEN | CLOSE   move the door
+ *     SERVOS <door> <chute>   raw servo angles, 0..180 each
  */
 
 #include <WiFi.h>
 #include <WiFiUdp.h>
-#include <ESP32Servo.h>
 #include <Wire.h>
 #include <Preferences.h>
 #include <Adafruit_VL53L0X.h>
@@ -56,12 +60,12 @@ static constexpr uint8_t PIN_I2S_SCK = 4;
 static constexpr uint8_t PIN_I2S_WS = 5;
 static constexpr uint8_t PIN_I2S_SD = 6;
 
-static constexpr uint8_t PIN_SERVO_CHUTE = 15;
-static constexpr uint8_t PIN_SERVO_DOOR_LEFT = 16;
-static constexpr uint8_t PIN_SERVO_DOOR_RIGHT = 17;
+static constexpr uint8_t PIN_SERVO_DOOR = 15;
+static constexpr uint8_t PIN_SERVO_CHUTE = 16;
 
 static constexpr uint8_t PIN_I2C_SDA = 8;
 static constexpr uint8_t PIN_I2C_SCL = 9;
+static constexpr uint8_t PIN_MUX_RST = 10;
 static constexpr uint8_t MUX_ADDR = 0x70;
 
 // --------------------------- Network/audio settings ------------------------
@@ -73,25 +77,26 @@ static constexpr size_t SAMPLES_PER_PACKET = 512;
 static constexpr int MIC_GAIN = 1;
 
 // ----------------------------- Servo positions -----------------------------
-// Chute: plastic is the center; glass/metal are left, paper/reject are right.
-static constexpr int CHUTE_GLASS_DEG = 0;
-static constexpr int CHUTE_METAL_DEG = 45;
-static constexpr int CHUTE_PLASTIC_DEG = 90;
-static constexpr int CHUTE_PAPER_DEG = 135;
-static constexpr int CHUTE_REJECT_DEG = 180;
+// Chute angles are written as LOGICAL angles (-90 .. +90, 0 = centre/plastic).
+// chuteWrite() adds 90 to turn them into the servo's 0..180 range.
+static constexpr int CHUTE_GLASS_LOGICAL   = -90;
+static constexpr int CHUTE_METAL_LOGICAL   = -45;
+static constexpr int CHUTE_PLASTIC_LOGICAL = 0;
+static constexpr int CHUTE_PAPER_LOGICAL   = 45;
+static constexpr int CHUTE_REJECT_LOGICAL  = 90;
+static constexpr int CHUTE_HOME_LOGICAL    = CHUTE_PLASTIC_LOGICAL;
 
-// Each acrylic board opens outward from its closed position.
-static constexpr int DOOR_LEFT_CLOSED_DEG = 90;
-static constexpr int DOOR_RIGHT_CLOSED_DEG = 90;
-static constexpr int DOOR_OPEN_OFFSET_DEG = 45;
+// Single door: a sharp 90 degree turn releases the item.
+static constexpr int DOOR_CLOSED_DEG = 0;
+static constexpr int DOOR_OPEN_DEG = 90;
 
 // Servo pulse range. Tune against your specific MG996R/linkage if its travel
 // reaches a mechanical stop. Do not force a stalled servo against a stop.
 static constexpr int SERVO_MIN_US = 600;
 static constexpr int SERVO_MAX_US = 2300;
 
-static constexpr uint32_t CHUTE_SETTLE_MS = 700;
-static constexpr uint32_t ITEM_DROP_HOLD_MS = 3000;
+static constexpr uint32_t CHUTE_SETTLE_MS = 900;     // wait for the chute to arrive before the door opens
+static constexpr uint32_t ITEM_DROP_HOLD_MS = 2000;   // door stays open this long
 static constexpr uint32_t DOOR_CLOSE_SETTLE_MS = 500;
 static constexpr uint32_t CHUTE_HOME_SETTLE_MS = 700;
 
@@ -99,15 +104,15 @@ static constexpr uint32_t CHUTE_HOME_SETTLE_MS = 700;
 struct Bin {
   const char *name;
   uint8_t muxChannel;
-  int chuteAngle;
+  int chuteLogical;
 };
 
 static constexpr Bin BINS[] = {
-  {"glass",   0, CHUTE_GLASS_DEG},
-  {"metal",   1, CHUTE_METAL_DEG},
-  {"plastic", 2, CHUTE_PLASTIC_DEG},
-  {"paper",   3, CHUTE_PAPER_DEG},
-  {"reject",  4, CHUTE_REJECT_DEG}
+  {"glass",   0, CHUTE_GLASS_LOGICAL},
+  {"metal",   2, CHUTE_METAL_LOGICAL},
+  {"plastic", 3, CHUTE_PLASTIC_LOGICAL},
+  {"paper",   4, CHUTE_PAPER_LOGICAL},
+  {"reject",  5, CHUTE_REJECT_LOGICAL}
 };
 static constexpr size_t BIN_COUNT = sizeof(BINS) / sizeof(BINS[0]);
 static constexpr int FULL_ALERT_PERCENT = 80;
@@ -127,9 +132,33 @@ Adafruit_VL53L0X tof[BIN_COUNT];
 bool sensorReady[BIN_COUNT] = {};
 Preferences prefs;
 
-Servo chuteServo;
-Servo leftDoorServo;
-Servo rightDoorServo;
+// Servo output on the ESP32's own LEDC PWM, one channel per pin. ESP32Servo 3.1.3 is not
+// used: on the ESP32-S3 it routes the first servo's signal to the third servo's pin, so
+// the right door followed the chute and ignored its own commands.
+class ServoOutput {
+ public:
+  bool attach(uint8_t servoPin) {
+    pin = servoPin;
+    return ledcAttach(pin, PWM_HZ, PWM_BITS);
+  }
+  void write(int degrees) {
+    const uint32_t us = map(constrain(degrees, 0, 180), 0, 180, SERVO_MIN_US, SERVO_MAX_US);
+    ledcWrite(pin, (us * PWM_HZ * (1UL << PWM_BITS)) / 1000000UL);
+  }
+
+ private:
+  static constexpr uint32_t PWM_HZ = 50;
+  static constexpr uint8_t PWM_BITS = 14;
+  uint8_t pin = 0;
+};
+
+ServoOutput doorServo;
+ServoOutput chuteServo;
+
+// Logical chute angle (-90..+90) -> servo angle (0..180).
+void chuteWrite(int logicalDeg) {
+  chuteServo.write(constrain(logicalDeg, -90, 90) + 90);
+}
 WiFiUDP udp;
 IPAddress hostIp;
 i2s_chan_handle_t rxChan = nullptr;
@@ -252,30 +281,17 @@ void beginI2S() {
   ESP_ERROR_CHECK(i2s_channel_enable(rxChan));
 }
 
-void writeDoorsClosed() {
-  leftDoorServo.write(DOOR_LEFT_CLOSED_DEG);
-  rightDoorServo.write(DOOR_RIGHT_CLOSED_DEG);
-}
-
-void writeDoorsOpen() {
-  const int leftOpen = constrain(DOOR_LEFT_CLOSED_DEG - DOOR_OPEN_OFFSET_DEG, 0, 180);
-  const int rightOpen = constrain(DOOR_RIGHT_CLOSED_DEG + DOOR_OPEN_OFFSET_DEG, 0, 180);
-  leftDoorServo.write(leftOpen);
-  rightDoorServo.write(rightOpen);
-}
+void writeDoorClosed() { doorServo.write(DOOR_CLOSED_DEG); }
+void writeDoorOpen()   { doorServo.write(DOOR_OPEN_DEG); }
 
 void beginServos() {
-  ESP32PWM::allocateTimer(0);
-  ESP32PWM::allocateTimer(1);
-  ESP32PWM::allocateTimer(2);
-  chuteServo.setPeriodHertz(50);
-  leftDoorServo.setPeriodHertz(50);
-  rightDoorServo.setPeriodHertz(50);
-  chuteServo.attach(PIN_SERVO_CHUTE, SERVO_MIN_US, SERVO_MAX_US);
-  leftDoorServo.attach(PIN_SERVO_DOOR_LEFT, SERVO_MIN_US, SERVO_MAX_US);
-  rightDoorServo.attach(PIN_SERVO_DOOR_RIGHT, SERVO_MIN_US, SERVO_MAX_US);
-  writeDoorsClosed();
-  chuteServo.write(CHUTE_PLASTIC_DEG);
+  const bool doorOk = doorServo.attach(PIN_SERVO_DOOR);
+  const bool chuteOk = chuteServo.attach(PIN_SERVO_CHUTE);
+  Serial.printf("Servo outputs: door GPIO%u %s, chute GPIO%u %s\n",
+                PIN_SERVO_DOOR, doorOk ? "ok" : "FAILED",
+                PIN_SERVO_CHUTE, chuteOk ? "ok" : "FAILED");
+  writeDoorClosed();
+  chuteWrite(CHUTE_HOME_LOGICAL);
 }
 
 void startSort(int index, IPAddress ip, uint16_t port) {
@@ -293,9 +309,10 @@ void startSort(int index, IPAddress ip, uint16_t port) {
   replyPort = port;
   replyPending = (port != 0);
   sortState = MOVE_CHUTE;
-  chuteServo.write(BINS[index].chuteAngle);
+  chuteWrite(BINS[index].chuteLogical);
   stateAt = millis();
-  Serial.printf("SORT %s: chute moving; acrylic doors stay closed\n", BINS[index].name);
+  Serial.printf("SORT %s: chute moving to %d deg; door stays closed\n",
+                BINS[index].name, BINS[index].chuteLogical);
 }
 
 void finishSort() {
@@ -304,7 +321,7 @@ void finishSort() {
 
   if (wasTest && completedBin + 1 < (int)BIN_COUNT) {
     activeBin++;
-    chuteServo.write(BINS[activeBin].chuteAngle);
+    chuteWrite(BINS[activeBin].chuteLogical);
     sortState = MOVE_CHUTE;
     stateAt = millis();
     Serial.printf("TEST: next bin %s\n", BINS[activeBin].name);
@@ -330,25 +347,25 @@ void serviceSort() {
   switch (sortState) {
     case MOVE_CHUTE:
       if (elapsed >= CHUTE_SETTLE_MS) {
-        writeDoorsOpen();
+        writeDoorOpen();
         sortState = HOLD_DOORS_OPEN;
         stateAt = millis();
-        Serial.println("Acrylic doors open; waiting for item to drop");
+        Serial.println("Door open (90 deg); item dropping");
       }
       break;
 
     case HOLD_DOORS_OPEN:
       if (elapsed >= ITEM_DROP_HOLD_MS) {
-        writeDoorsClosed();
+        writeDoorClosed();
         sortState = SETTLE_DOORS_CLOSED;
         stateAt = millis();
-        Serial.println("Acrylic doors closing");
+        Serial.println("Door closing");
       }
       break;
 
     case SETTLE_DOORS_CLOSED:
       if (elapsed >= DOOR_CLOSE_SETTLE_MS) {
-        chuteServo.write(CHUTE_PLASTIC_DEG);
+        chuteWrite(CHUTE_HOME_LOGICAL);
         sortState = WAIT_CHUTE_HOME;
         stateAt = millis();
         Serial.println("Chute returning to plastic/center position");
@@ -466,24 +483,36 @@ void handleCommands() {
     if (i < 0) sendReply(ip, port, String("ERR unknown bin ") + name);
     else startSort(i, ip, port);
   } else if (cmd.startsWith("SERVOS ")) {
-    int leftAngle, rightAngle, chuteAngle;
+    int doorAngle, chuteAngle;
     if (sortState != IDLE) sendReply(ip, port, "ERR sorter busy");
-    else if (sscanf(cmd.c_str(), "SERVOS %d %d %d", &leftAngle, &rightAngle, &chuteAngle) == 3) {
-      leftAngle = constrain(leftAngle, 0, 180);
-      rightAngle = constrain(rightAngle, 0, 180);
+    else if (sscanf(cmd.c_str(), "SERVOS %d %d", &doorAngle, &chuteAngle) == 2) {
+      doorAngle = constrain(doorAngle, 0, 180);
       chuteAngle = constrain(chuteAngle, 0, 180);
-      leftDoorServo.write(leftAngle);
-      rightDoorServo.write(rightAngle);
+      doorServo.write(doorAngle);
       chuteServo.write(chuteAngle);
-      sendReply(ip, port, String("OK servos left=") + leftAngle + " right=" +
-                rightAngle + " chute=" + chuteAngle);
-    } else sendReply(ip, port, "ERR usage: SERVOS <left> <right> <chute>");
+      sendReply(ip, port, String("OK servos door=") + doorAngle + " chute=" + chuteAngle);
+    } else sendReply(ip, port, "ERR usage: SERVOS <door 0-180> <chute 0-180>");
+  } else if (cmd.startsWith("CHUTE ")) {
+    int logical;
+    if (sortState != IDLE) sendReply(ip, port, "ERR sorter busy");
+    else if (sscanf(cmd.c_str(), "CHUTE %d", &logical) == 1) {
+      logical = constrain(logical, -90, 90);
+      chuteWrite(logical);
+      sendReply(ip, port, String("OK chute ") + logical + " (servo " + (logical + 90) + ")");
+    } else sendReply(ip, port, "ERR usage: CHUTE <-90..90>");
+  } else if (cmd.startsWith("DOOR ")) {
+    String arg = cmd.substring(5);
+    arg.trim();
+    if (sortState != IDLE) sendReply(ip, port, "ERR sorter busy");
+    else if (arg.equalsIgnoreCase("OPEN")) { writeDoorOpen(); sendReply(ip, port, "OK door open"); }
+    else if (arg.equalsIgnoreCase("CLOSE")) { writeDoorClosed(); sendReply(ip, port, "OK door closed"); }
+    else sendReply(ip, port, "ERR usage: DOOR OPEN|CLOSE");
   } else if (cmd == "HOME") {
     if (sortState != IDLE) sendReply(ip, port, "ERR sorter busy");
     else {
-      writeDoorsClosed();
-      chuteServo.write(CHUTE_PLASTIC_DEG);
-      sendReply(ip, port, "OK home (plastic center)");
+      writeDoorClosed();
+      chuteWrite(CHUTE_HOME_LOGICAL);
+      sendReply(ip, port, "OK home (door closed, chute centre)");
     }
   } else if (cmd == "TEST") {
     if (sortState != IDLE) sendReply(ip, port, "ERR sorter busy");
@@ -548,7 +577,14 @@ void setup() {
   delay(300);
 
   beginServos();
+  // Reset the multiplexer so every channel starts closed.
+  pinMode(PIN_MUX_RST, OUTPUT_OPEN_DRAIN | PULLUP);
+  digitalWrite(PIN_MUX_RST, LOW);
+  delay(5);
+  digitalWrite(PIN_MUX_RST, HIGH);
+  delay(5);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
+  Wire.setTimeOut(50);
   prefs.begin("echobin", false);
 
   for (size_t i = 0; i < BIN_COUNT; ++i) {
@@ -570,6 +606,7 @@ void setup() {
   beginI2S();
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm); // smaller current spikes; keep the hotspot close
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("Connecting to Wi-Fi");
   const uint32_t wifiStart = millis();
@@ -589,15 +626,26 @@ void setup() {
   }
   udp.begin(CMD_PORT);
   Serial.println("Audio UDP 5005; commands UDP 5006; level/alert telemetry UDP 5007.");
-  Serial.println("Initial mechanism position: doors closed, chute at plastic center (90 degrees).");
+  Serial.println("Initial position: door closed (0 deg), chute at centre/plastic (0 logical = servo 90).");
   Serial.println("Calibrate each ToF bin empty/full before relying on its fullness percentage.");
 }
 
 uint32_t lastReconnectAttempt = 0;
+bool wifiWasConnected = false;
 
 void loop() {
   const uint32_t now = millis();
-  if (WiFi.status() != WL_CONNECTED && now - lastReconnectAttempt >= 5000) {
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+  if (wifiConnected != wifiWasConnected) {
+    wifiWasConnected = wifiConnected;
+    if (wifiConnected) {
+      Serial.printf("Wi-Fi OK. ESP32 IP: %s, sending to laptop %s\n",
+                    WiFi.localIP().toString().c_str(), hostIp.toString().c_str());
+    } else {
+      Serial.println("Wi-Fi lost; retrying every 5 s");
+    }
+  }
+  if (!wifiConnected && now - lastReconnectAttempt >= 5000) {
     lastReconnectAttempt = now;
     WiFi.reconnect();
   }
